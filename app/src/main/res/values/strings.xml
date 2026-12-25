@@ -1,0 +1,123 @@
+<resources>
+    <string name="app_name">Tahiry Stock</string>
+
+    <!-- Navigation -->
+    <string name="nav_overview">Topimaso</string>
+    <string name="nav_inventory">Tahiry</string>
+    <string name="nav_counter">Varotra</string>
+    <string name="nav_expenses">Fandaniana</string>
+    <string name="nav_ledger">Tantara</string>
+
+    <!-- Overview -->
+    <string name="overview_title">Famintinan\'ny Tahiry</string>
+    <string name="overview_hero_label">SANDAN\'NY TAHIRY (VIDINY IVIDIANANA)</string>
+    <string name="overview_retail_value">Sandan\'ny varotra</string>
+    <string name="overview_projected_profit">Tombony vinavinaina</string>
+    <string name="overview_total_skus">Karazana (SKU)</string>
+    <string name="overview_total_units">Isa ao an-tahiry</string>
+    <string name="overview_expenses_total">Totalin\'ny Fandaniana</string>
+    <string name="overview_alerts_title">Fampitandremana Stock sy Vidiny</string>
+    <string name="overview_alert_negative">Latsaky ny 0 (&lt;0)</string>
+    <string name="overview_alert_out">Lany stock</string>
+    <string name="overview_alert_low">Kely stock</string>
+    <string name="overview_alert_margin">Vidiny olana</string>
+    <string name="overview_categories_title">Sandan\'ny Stock isaky ny Sokajy</string>
+    <string name="overview_recent_activity">Hetsika farany</string>
+    <string name="overview_view_all">Hijery rehetra</string>
+    <string name="overview_offline_badge">OFFLINE</string>
+
+    <!-- Inventory -->
+    <string name="inventory_search_hint">Hitady anarana na laharana n°...</string>
+    <string name="inventory_add_part">Manampy</string>
+    <string name="inventory_empty_title">Tsy misy kojakoja mifanaraka</string>
+    <string name="inventory_empty_subtitle">Andramo esorina ny fikarohana na sivana, na manampia kojakoja vaovao.</string>
+    <string name="inventory_reset_filters">Esory ny sivana</string>
+    <string name="label_buy_short">Vidiny</string>
+    <string name="label_sell_short">Varotra</string>
+    <string name="label_total_short">Totaly</string>
+    <string name="label_margin_short">Tombony</string>
+
+    <!-- Part Detail & Editor -->
+    <string name="part_detail_stock">Isany ao an-tahiry (Isany)</string>
+    <string name="part_detail_buy_price">Vidiny ividianana</string>
+    <string name="part_detail_sell_price">Vidiny ivarotana</string>
+    <string name="part_detail_total_cost">Prix Total (Sandany)</string>
+    <string name="part_detail_unit_margin">Tombony isaky ny iray</string>
+    <string name="part_detail_quick_actions">Fanovana Stock Haingana</string>
+    <string name="part_action_sell_one">-1 Varotra</string>
+    <string name="part_action_restock_one">+1 Ampiana</string>
+    <string name="part_action_restock_five">+5 Ampiana</string>
+    <string name="part_action_edit">Hanova</string>
+    <string name="part_action_share_qr">Hizara QR</string>
+    <string name="part_action_delete">Hamafa</string>
+    <string name="part_delete_confirm_title">Hamafa ity kojakoja ity?</string>
+    <string name="part_delete_confirm_body">Ho voafafa tanteraka ao amin\'ny tahirinao ity kojakoja ity.</string>
+    <string name="action_cancel">Aoka ihany</string>
+    <string name="action_confirm_delete">Hamafa</string>
+    <string name="action_save">Tehirizo</string>
+    <string name="editor_title_new">Kojakoja Vaovao</string>
+    <string name="editor_title_edit">Hanova Kojakoja</string>
+    <string name="field_ref_code">Laharana (n°)</string>
+    <string name="field_part_name">Anarana (Nom) *</string>
+    <string name="field_category">Sokajy</string>
+    <string name="field_quantity">Isany (Stock)</string>
+    <string name="field_purchase_price">Vidiny ividianana (Ar)</string>
+    <string name="field_selling_price">Vidiny ivarotana (Ar)</string>
+    <string name="field_threshold">Fetra fampitandremana kely stock</string>
+
+    <!-- Counter -->
+    <string name="counter_mode_sale">Varotra haingana</string>
+    <string name="counter_mode_restock">Famerenana (Achat)</string>
+    <string name="counter_search_hint">Tsindrio ny kojakoja ampidirina...</string>
+    <string name="counter_note_hint">Fanamarihana tsy voatery (mpanjifa, mpamatsy...)</string>
+    <string name="counter_complete_sale">Vita ny varotra</string>
+    <string name="counter_confirm_restock">Hamafiso ny famerenana</string>
+    <string name="counter_clear">Diovy</string>
+
+    <!-- Expenses (Fandaniana) -->
+    <string name="expenses_title">Fandaniana</string>
+    <string name="expenses_hero_label">TOTALIN\'NY FANDANIANA</string>
+    <string name="expenses_sales_label">Vola niditra (Varotra)</string>
+    <string name="expenses_balance_label">Vola sisa (Varotra - Fandaniana)</string>
+    <string name="expenses_add">Manampy</string>
+    <string name="expenses_empty_title">Tsy mbola misy fandaniana</string>
+    <string name="expenses_empty_subtitle">Tsindrio ny + Manampy hanoratana hofan-trano, jiro, karama na fandaniana hafa.</string>
+    <string name="expense_editor_new">Fandaniana Vaovao</string>
+    <string name="expense_editor_edit">Hanova Fandaniana</string>
+    <string name="expense_field_title">Antony / Anarana *</string>
+    <string name="expense_field_amount">Lelavola (Ar) *</string>
+    <string name="expense_field_note">Fanamarihana (tsy voatery)</string>
+    <string name="expense_delete_title">Hamafa ity fandaniana ity?</string>
+
+    <!-- Ledger & Tools -->
+    <string name="ledger_title">Tantara sy Fitaovana</string>
+    <string name="ledger_sales_total">Totalin\'ny Varotra</string>
+    <string name="ledger_restock_total">Totalin\'ny Famerenana</string>
+    <string name="ledger_offline_title">Voatahiry an-telefaona (Offline)</string>
+    <string name="ledger_offline_desc">Mandeha tsy mila aterineto ary voatahiry ho azy ao anaty finday ny tahiry, varotra ary fandaniana rehetra.</string>
+    <string name="ledger_share_title">Hizara Rohy sy QR Code</string>
+    <string name="ledger_share_desc">Omeo ny QR code na ny rohy fizarana ny olon-kafa mba hakany ny angona tahiry.</string>
+    <string name="ledger_show_qr">Aseho QR sy Rohy</string>
+    <string name="ledger_import_link">Hampiditra Rohy</string>
+    <string name="ledger_csv_tools">Fitaovana CSV (Tabilao)</string>
+    <string name="ledger_import_csv">Hampiditra CSV</string>
+    <string name="ledger_export_csv">Hamoaka sy Hizara CSV</string>
+    <string name="ledger_history_title">Tantaran\'ny Hetsika</string>
+    <string name="ledger_empty_history">Tsy mbola misy hetsika voasoratra. Ampiasao ny Varotra na Famerenana hanoratana fiovana stock.</string>
+    <string name="csv_import_title">Hampiditra lisitra CSV</string>
+    <string name="csv_import_hint">Apetaho ny andalana amin\'ny endrika: n°,nom,isany,vidiny ividianana,PRIX TOTAL,vidiny ivarotana</string>
+    <string name="csv_import_action">Ampidiro</string>
+
+    <!-- QR & Share Link Dialogs -->
+    <string name="qr_dialog_title">QR Code sy Rohy Fizarana</string>
+    <string name="qr_copy_link">Adikao ny Rohy</string>
+    <string name="qr_share_link">Hizara Rohy</string>
+    <string name="qr_link_copied">Voadika ny rohy fizarana!</string>
+    <string name="qr_close">Hidio</string>
+    <string name="link_import_title">Hampiditra avy amin\'ny Rohy</string>
+    <string name="link_import_hint">Apetaho eto ny rohy tahirystock://import?d=... voarainao avy amin\'olon-kafa.</string>
+    <string name="link_import_add">Ampiana amin\'ny tahiry</string>
+    <string name="link_import_replace">Soloina daholo</string>
+    <string name="incoming_link_title">Angona voaray avy amin\'ny Rohy</string>
+    <string name="incoming_link_body">Te hampiditra ireo kojakoja sy fandaniana avy amin\'ny rohy fizarana ve ianao?</string>
+</resources>

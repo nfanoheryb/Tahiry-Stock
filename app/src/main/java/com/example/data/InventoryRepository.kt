@@ -1,0 +1,378 @@
+package com.example.data
+
+import android.content.Context
+import androidx.room.withTransaction
+import com.example.model.Expense
+import com.example.model.MovementType
+import com.example.model.SparePart
+import com.example.model.StockMovement
+import com.example.model.classifyPartCategory
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+import java.util.UUID
+import kotlin.math.abs
+
+enum class CounterMode {
+    SALE,
+    RESTOCK,
+}
+
+data class CounterBatchItem(
+    val part: SparePart,
+    val quantity: Long,
+)
+
+class InventoryRepository(
+    private val context: Context,
+    private val db: AppDatabase = AppDatabase.getInstance(context),
+) {
+    private val prefs = context.applicationContext.getSharedPreferences("tahiry_stock_prefs", Context.MODE_PRIVATE)
+    private val partDao = db.sparePartDao()
+    private val movementDao = db.stockMovementDao()
+    private val expenseDao = db.expenseDao()
+
+    fun observeParts(): Flow<List<SparePart>> =
+        partDao.observeAllParts().map { list -> list.map { it.toModel() } }
+
+    fun observeMovements(): Flow<List<StockMovement>> =
+        movementDao.observeRecentMovements().map { list -> list.map { it.toModel() } }
+
+    fun observeExpenses(): Flow<List<Expense>> =
+        expenseDao.observeAllExpenses().map { list -> list.map { it.toModel() } }
+
+    suspend fun ensureInitialCatalogSeeded(): Result<Int> {
+        return try {
+            val alreadySeeded = prefs.getBoolean(KEY_CATALOG_SEEDED, false)
+            if (alreadySeeded) return Result.success(0)
+
+            val existingCount = partDao.countParts()
+            if (existingCount > 0) {
+                prefs.edit().putBoolean(KEY_CATALOG_SEEDED, true).apply()
+                return Result.success(0)
+            }
+
+            val now = System.currentTimeMillis()
+            val seedEntities = InitialCatalog.defaultPartsFromSeed().map { item ->
+                SparePartEntity(
+                    id = UUID.randomUUID().toString(),
+                    refCode = item.refCode,
+                    name = item.name,
+                    category = classifyPartCategory(item.name).label,
+                    quantity = item.quantity,
+                    purchasePrice = item.purchasePrice,
+                    sellingPrice = item.sellingPrice,
+                    lowStockThreshold = 5L,
+                    createdAt = now,
+                    updatedAt = now,
+                )
+            }
+            partDao.insertAllParts(seedEntities)
+            prefs.edit().putBoolean(KEY_CATALOG_SEEDED, true).apply()
+            Result.success(seedEntities.size)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun upsertPart(
+        existingPartId: String?,
+        refCode: String,
+        name: String,
+        category: String,
+        quantity: Long,
+        purchasePrice: Long,
+        sellingPrice: Long,
+        lowStockThreshold: Long,
+    ): Result<Unit> {
+        val cleanRef = refCode.trim()
+        val cleanName = name.trim()
+        val cleanCategory = category.trim()
+        return try {
+            require(cleanName.length in 1..120) { "Ny anaran'ny kojakoja dia tsy maintsy 1 hatramin'ny 120 tarehintsoratra." }
+            require(cleanRef.length <= 40) { "Ny laharana (n°) dia tsy mahazo mihoatra ny 40 tarehintsoratra." }
+            require(cleanCategory.length in 1..50) { "Ny sokajy dia tsy maintsy 1 hatramin'ny 50 tarehintsoratra." }
+            require(quantity in -100000L..10000000L) { "Tsy ara-dalàna ny isany nampidirina." }
+            require(purchasePrice in 0L..1000000000L) { "Ny vidiny ividianana dia tsy maintsy >= 0." }
+            require(sellingPrice in 0L..1000000000L) { "Ny vidiny ivarotana dia tsy maintsy >= 0." }
+            require(lowStockThreshold in 0L..10000L) { "Ny fetra kely stock dia 0..10000." }
+
+            val now = System.currentTimeMillis()
+            if (existingPartId.isNullOrBlank()) {
+                partDao.insertPart(
+                    SparePartEntity(
+                        id = UUID.randomUUID().toString(),
+                        refCode = cleanRef,
+                        name = cleanName,
+                        category = cleanCategory,
+                        quantity = quantity,
+                        purchasePrice = purchasePrice,
+                        sellingPrice = sellingPrice,
+                        lowStockThreshold = lowStockThreshold,
+                        createdAt = now,
+                        updatedAt = now,
+                    )
+                )
+            } else {
+                val existing = partDao.getPartById(existingPartId)
+                partDao.insertPart(
+                    SparePartEntity(
+                        id = existingPartId,
+                        refCode = cleanRef,
+                        name = cleanName,
+                        category = cleanCategory,
+                        quantity = quantity,
+                        purchasePrice = purchasePrice,
+                        sellingPrice = sellingPrice,
+                        lowStockThreshold = lowStockThreshold,
+                        createdAt = existing?.createdAt ?: now,
+                        updatedAt = now,
+                    )
+                )
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun adjustSinglePartStock(
+        part: SparePart,
+        delta: Long,
+        type: MovementType,
+        note: String,
+    ): Result<Unit> {
+        return try {
+            require(part.id.isNotBlank()) { "Tsy misy ID ny kojakoja." }
+            require(delta != 0L) { "Tsy mahazo atao 0 ny fiovana stock." }
+            val newQty = part.quantity + delta
+            require(newQty in -100000L..10000000L) { "Tsy ara-dalàna ny isany vokatr'izany." }
+
+            val unitPrice = when (type) {
+                MovementType.SALE -> part.sellingPrice
+                MovementType.RESTOCK -> part.purchasePrice
+                MovementType.ADJUSTMENT -> part.purchasePrice
+            }.coerceIn(0L, 1000000000L)
+
+            val totalAmount = (abs(delta) * unitPrice).coerceIn(0L, 100000000000L)
+            val now = System.currentTimeMillis()
+
+            db.withTransaction {
+                partDao.incrementStock(part.id, delta, now)
+                movementDao.insertMovement(
+                    StockMovementEntity(
+                        id = UUID.randomUUID().toString(),
+                        partId = part.id,
+                        partName = part.name.take(120),
+                        type = type.name,
+                        quantityDelta = delta,
+                        unitPrice = unitPrice,
+                        totalAmount = totalAmount,
+                        note = note.trim().take(200),
+                        createdAt = now,
+                    )
+                )
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun commitCounterBatch(
+        entries: List<CounterBatchItem>,
+        mode: CounterMode,
+        note: String,
+    ): Result<Int> {
+        return try {
+            require(entries.isNotEmpty()) { "Mbola tsy misy kojakoja voafidy." }
+            val cleanNote = note.trim().take(200)
+            val movType = if (mode == CounterMode.SALE) MovementType.SALE else MovementType.RESTOCK
+            val now = System.currentTimeMillis()
+            var processed = 0
+
+            db.withTransaction {
+                for (entry in entries) {
+                    if (entry.quantity <= 0L) continue
+                    val delta = if (mode == CounterMode.SALE) -entry.quantity else entry.quantity
+                    val newQty = entry.part.quantity + delta
+                    require(newQty in -100000L..10000000L) {
+                        "Tsy ara-dalàna ny isany ho an'ny ${entry.part.name}"
+                    }
+                    val unitPrice = if (mode == CounterMode.SALE) {
+                        entry.part.sellingPrice
+                    } else {
+                        entry.part.purchasePrice
+                    }.coerceIn(0L, 1000000000L)
+                    val totalAmount = (entry.quantity * unitPrice).coerceIn(0L, 100000000000L)
+
+                    partDao.incrementStock(entry.part.id, delta, now)
+                    movementDao.insertMovement(
+                        StockMovementEntity(
+                            id = UUID.randomUUID().toString(),
+                            partId = entry.part.id,
+                            partName = entry.part.name.take(120),
+                            type = movType.name,
+                            quantityDelta = delta,
+                            unitPrice = unitPrice,
+                            totalAmount = totalAmount,
+                            note = cleanNote,
+                            createdAt = now,
+                        )
+                    )
+                    processed++
+                }
+            }
+            Result.success(processed)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deletePart(partId: String): Result<Unit> {
+        return try {
+            require(partId.isNotBlank()) { "Tsy misy ID ny kojakoja." }
+            partDao.deletePartById(partId)
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun upsertExpense(
+        existingId: String?,
+        title: String,
+        category: String,
+        amount: Long,
+        note: String,
+    ): Result<Unit> {
+        return try {
+            val cleanTitle = title.trim()
+            val cleanNote = note.trim().take(200)
+            require(cleanTitle.isNotEmpty() && cleanTitle.length <= 120) {
+                "Tsy maintsy asiana anarana ny fandaniana."
+            }
+            require(amount > 0L && amount <= 1000000000L) {
+                "Ny lelavola dia tsy maintsy mihoatra ny 0 Ar."
+            }
+            val now = System.currentTimeMillis()
+            expenseDao.insertExpense(
+                ExpenseEntity(
+                    id = existingId?.takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString(),
+                    title = cleanTitle,
+                    category = category.trim().ifBlank { "Hafa" }.take(50),
+                    amount = amount,
+                    note = cleanNote,
+                    createdAt = now,
+                )
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteExpense(expenseId: String): Result<Unit> {
+        return try {
+            expenseDao.deleteExpenseById(expenseId)
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun importCsvRows(csvText: String): Result<Int> {
+        return try {
+            val parsed = InitialCatalog.parseCsv(csvText)
+            require(parsed.isNotEmpty()) { "Tsy misy andalana kojakoja marina hita tao amin'ny CSV." }
+            val now = System.currentTimeMillis()
+            val entities = parsed.map { row ->
+                SparePartEntity(
+                    id = UUID.randomUUID().toString(),
+                    refCode = row.refCode,
+                    name = row.name,
+                    category = classifyPartCategory(row.name).label,
+                    quantity = row.quantity,
+                    purchasePrice = row.purchasePrice,
+                    sellingPrice = row.sellingPrice,
+                    lowStockThreshold = 5L,
+                    createdAt = now,
+                    updatedAt = now,
+                )
+            }
+            partDao.insertAllParts(entities)
+            prefs.edit().putBoolean(KEY_CATALOG_SEEDED, true).apply()
+            Result.success(entities.size)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun importShareLink(rawLinkOrCode: String, replaceExisting: Boolean = false): Result<Pair<Int, Int>> {
+        return try {
+            val payload = ShareLinkHelper.parseShareLinkOrCode(rawLinkOrCode).getOrThrow()
+            val now = System.currentTimeMillis()
+            db.withTransaction {
+                if (replaceExisting && payload.parts.isNotEmpty()) {
+                    partDao.clearAllParts()
+                }
+                if (payload.parts.isNotEmpty()) {
+                    val partEntities = payload.parts.map { row ->
+                        SparePartEntity(
+                            id = UUID.randomUUID().toString(),
+                            refCode = row.refCode,
+                            name = row.name,
+                            category = classifyPartCategory(row.name).label,
+                            quantity = row.quantity,
+                            purchasePrice = row.purchasePrice,
+                            sellingPrice = row.sellingPrice,
+                            lowStockThreshold = 5L,
+                            createdAt = now,
+                            updatedAt = now,
+                        )
+                    }
+                    partDao.insertAllParts(partEntities)
+                    prefs.edit().putBoolean(KEY_CATALOG_SEEDED, true).apply()
+                }
+                if (payload.expenses.isNotEmpty()) {
+                    val expenseEntities = payload.expenses.map { exp ->
+                        ExpenseEntity(
+                            id = UUID.randomUUID().toString(),
+                            title = exp.title,
+                            category = exp.category,
+                            amount = exp.amount,
+                            note = exp.note,
+                            createdAt = exp.createdAt,
+                        )
+                    }
+                    expenseDao.insertAllExpenses(expenseEntities)
+                }
+            }
+            Result.success(payload.parts.size to payload.expenses.size)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    private companion object {
+        const val KEY_CATALOG_SEEDED = "catalog_seeded_v1"
+    }
+}

@@ -1,0 +1,156 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net: deny everything by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidShopProfile(data, userId) {
+      return data.userId is string &&
+             data.userId == userId &&
+             data.displayName is string &&
+             data.displayName.size() <= 100 &&
+             data.shopName is string &&
+             data.shopName.size() >= 1 &&
+             data.shopName.size() <= 80 &&
+             data.catalogSeeded is bool &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
+    }
+
+    function isValidSparePart(data, userId) {
+      return data.userId is string &&
+             data.userId == userId &&
+             data.refCode is string &&
+             data.refCode.size() <= 40 &&
+             data.name is string &&
+             data.name.size() >= 1 &&
+             data.name.size() <= 120 &&
+             data.category is string &&
+             data.category.size() >= 1 &&
+             data.category.size() <= 50 &&
+             data.quantity is int &&
+             data.quantity >= -100000 &&
+             data.quantity <= 10000000 &&
+             data.purchasePrice is int &&
+             data.purchasePrice >= 0 &&
+             data.purchasePrice <= 1000000000 &&
+             data.sellingPrice is int &&
+             data.sellingPrice >= 0 &&
+             data.sellingPrice <= 1000000000 &&
+             data.lowStockThreshold is int &&
+             data.lowStockThreshold >= 0 &&
+             data.lowStockThreshold <= 10000 &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
+    }
+
+    function isValidStockMovement(data, userId) {
+      return data.userId is string &&
+             data.userId == userId &&
+             isValidId(data.partId) &&
+             data.partName is string &&
+             data.partName.size() >= 1 &&
+             data.partName.size() <= 120 &&
+             data.type in ['SALE', 'RESTOCK', 'ADJUSTMENT'] &&
+             data.quantityDelta is int &&
+             data.quantityDelta >= -1000000 &&
+             data.quantityDelta <= 1000000 &&
+             data.quantityDelta != 0 &&
+             data.unitPrice is int &&
+             data.unitPrice >= 0 &&
+             data.unitPrice <= 1000000000 &&
+             data.totalAmount is int &&
+             data.totalAmount >= 0 &&
+             data.totalAmount <= 100000000000 &&
+             data.note is string &&
+             data.note.size() <= 200 &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time;
+    }
+
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       incoming().keys().hasAll(['userId', 'displayName', 'shopName', 'catalogSeeded', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'shopName', 'catalogSeeded', 'createdAt', 'updatedAt']) &&
+                       isValidShopProfile(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       isValidShopProfile(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'shopName', 'catalogSeeded', 'updatedAt']);
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      match /parts/{partId} {
+        allow get: if isOwner(userId) && isValidId(partId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(partId) &&
+                         incoming().keys().hasAll(['userId', 'refCode', 'name', 'category', 'quantity', 'purchasePrice', 'sellingPrice', 'lowStockThreshold', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'refCode', 'name', 'category', 'quantity', 'purchasePrice', 'sellingPrice', 'lowStockThreshold', 'createdAt', 'updatedAt']) &&
+                         isValidSparePart(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(partId) &&
+                         isValidSparePart(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt && (
+                           // Action: Stock increment/decrement (Quick Sale / Restock)
+                           incoming().diff(existing()).affectedKeys().hasOnly(['quantity', 'updatedAt']) ||
+                           // Action: Full part details edit
+                           incoming().diff(existing()).affectedKeys().hasOnly(['refCode', 'name', 'category', 'quantity', 'purchasePrice', 'sellingPrice', 'lowStockThreshold', 'updatedAt'])
+                         );
+
+        allow delete: if isOwner(userId) && isValidId(partId);
+      }
+
+      match /movements/{movementId} {
+        allow get: if isOwner(userId) && isValidId(movementId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(movementId) &&
+                         incoming().keys().hasAll(['userId', 'partId', 'partName', 'type', 'quantityDelta', 'unitPrice', 'totalAmount', 'note', 'createdAt']) &&
+                         incoming().keys().hasOnly(['userId', 'partId', 'partName', 'type', 'quantityDelta', 'unitPrice', 'totalAmount', 'note', 'createdAt']) &&
+                         isValidStockMovement(incoming(), userId);
+
+        allow update: if false;
+
+        allow delete: if isOwner(userId) && isValidId(movementId);
+      }
+    }
+  }
+}

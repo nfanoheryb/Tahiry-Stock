@@ -1,0 +1,176 @@
+{
+  "entities": {
+    "ShopProfile": {
+      "title": "ShopProfile",
+      "description": "User shop configuration and initial catalog seed status.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Authenticated Firebase UID of the shop owner."
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Display name of the shop owner."
+        },
+        "shopName": {
+          "type": "string",
+          "description": "Name of the spare parts shop."
+        },
+        "catalogSeeded": {
+          "type": "boolean",
+          "description": "Whether the initial spare parts catalog has been imported."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the profile was created (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the profile was last updated (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "userId",
+        "displayName",
+        "shopName",
+        "catalogSeeded",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SparePart": {
+      "title": "SparePart",
+      "description": "Bicycle or motorcycle spare part inventory item.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase UID."
+        },
+        "refCode": {
+          "type": "string",
+          "description": "Shelf or reference code (n°)."
+        },
+        "name": {
+          "type": "string",
+          "description": "Part name (nom)."
+        },
+        "category": {
+          "type": "string",
+          "description": "Part category group."
+        },
+        "quantity": {
+          "type": "integer",
+          "description": "Current quantity in stock (isany), can be negative on backorder."
+        },
+        "purchasePrice": {
+          "type": "integer",
+          "description": "Unit purchase cost in Ariary (vidiny ividianana)."
+        },
+        "sellingPrice": {
+          "type": "integer",
+          "description": "Unit selling price in Ariary (vidiny ivarotana)."
+        },
+        "lowStockThreshold": {
+          "type": "integer",
+          "description": "Low-stock alert threshold."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when created (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when last updated (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "userId",
+        "refCode",
+        "name",
+        "category",
+        "quantity",
+        "purchasePrice",
+        "sellingPrice",
+        "lowStockThreshold",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "StockMovement": {
+      "title": "StockMovement",
+      "description": "Append-only ledger record for sales, restocks, and stock adjustments.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase UID."
+        },
+        "partId": {
+          "type": "string",
+          "description": "Document ID of the associated SparePart."
+        },
+        "partName": {
+          "type": "string",
+          "description": "Snapshot name of the spare part at transaction time."
+        },
+        "type": {
+          "type": "string",
+          "enum": ["SALE", "RESTOCK", "ADJUSTMENT"],
+          "description": "Type of stock movement."
+        },
+        "quantityDelta": {
+          "type": "integer",
+          "description": "Signed quantity change."
+        },
+        "unitPrice": {
+          "type": "integer",
+          "description": "Unit price in Ariary used for this transaction."
+        },
+        "totalAmount": {
+          "type": "integer",
+          "description": "Total transaction value in Ariary."
+        },
+        "note": {
+          "type": "string",
+          "description": "Optional note or reference."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when recorded (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "userId",
+        "partId",
+        "partName",
+        "type",
+        "quantityDelta",
+        "unitPrice",
+        "totalAmount",
+        "note",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/ShopProfile" },
+      "description": "Shop profile and initial seed status per user."
+    },
+    "/users/{userId}/parts/{partId}": {
+      "schema": { "$ref": "#/entities/SparePart" },
+      "description": "User-scoped spare parts inventory items."
+    },
+    "/users/{userId}/movements/{movementId}": {
+      "schema": { "$ref": "#/entities/StockMovement" },
+      "description": "User-scoped sales, restock, and stock adjustment history."
+    }
+  }
+}
