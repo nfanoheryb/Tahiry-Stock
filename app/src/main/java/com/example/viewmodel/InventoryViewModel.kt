@@ -3,9 +3,17 @@ package com.example.viewmodel
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.BackupManager
+import com.example.data.CloudSyncManager
 import com.example.data.CounterBatchItem
 import com.example.data.CounterMode
+import com.example.data.DeviceSessionInfo
 import com.example.data.InventoryRepository
+import com.example.data.LicenseManager
+import com.example.data.SaleReceipt
+import com.example.data.ShareLinkHelper
+import com.example.data.ShopSettings
+import com.example.data.ShopSettingsManager
 import com.example.model.Expense
 import com.example.model.ExpenseCategory
 import com.example.model.MovementType
@@ -50,6 +58,9 @@ data class InventoryOverviewStats(
     val totalCostValue: Long,
     val totalRetailValue: Long,
     val projectedProfit: Long,
+    val profitMarginPercent: Double,
+    val totalSalesRevenue: Long,
+    val soldGrowthPercent: Double,
     val negativeCount: Int,
     val outOfStockCount: Int,
     val lowStockCount: Int,
@@ -66,7 +77,14 @@ data class CategorySummary(
 
 class InventoryViewModel(
     private val repository: InventoryRepository,
+    private val settingsManager: ShopSettingsManager,
+    private val cloudSyncManager: CloudSyncManager,
+    val currentUserId: String,
+    val displayName: String,
+    val userEmail: String,
 ) : ViewModel() {
+
+    val shopSettings: StateFlow<ShopSettings> = settingsManager.settings
 
     private val _searchQuery = MutableStateFlow("")
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
@@ -92,11 +110,36 @@ class InventoryViewModel(
     private val _isBusy = MutableStateFlow(false)
     val isBusy: StateFlow<Boolean> = _isBusy.asStateFlow()
 
+    private val _isSyncing = MutableStateFlow(false)
+    val isSyncing: StateFlow<Boolean> = _isSyncing.asStateFlow()
+
+    private val _isOnline = MutableStateFlow(cloudSyncManager.isOnline())
+    val isOnline: StateFlow<Boolean> = _isOnline.asStateFlow()
+
+    private val _lastReceipt = MutableStateFlow<SaleReceipt?>(null)
+    val lastReceipt: StateFlow<SaleReceipt?> = _lastReceipt.asStateFlow()
+
     private val _pendingImportLink = MutableStateFlow<String?>(null)
     val pendingImportLink: StateFlow<String?> = _pendingImportLink.asStateFlow()
 
-    private val _snackbarMessages = MutableSharedFlow<String>(extraBufferCapacity = 8)
+    private val _snackbarMessages = MutableSharedFlow<String>(extraBufferCapacity = 12)
     val snackbarMessages: SharedFlow<String> = _snackbarMessages.asSharedFlow()
+
+    val isDeviceRevoked: StateFlow<Boolean> = cloudSyncManager
+        .observeCurrentDeviceRevoked(currentUserId)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = false,
+        )
+
+    val activeDevices: StateFlow<List<DeviceSessionInfo>> = cloudSyncManager
+        .observeActiveDevices(currentUserId)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = emptyList(),
+        )
 
     val partsState: StateFlow<UiState<List<SparePart>>> = repository.observeParts()
         .map<List<SparePart>, UiState<List<SparePart>>> { UiState.Success(it) }
@@ -203,10 +246,19 @@ class InventoryViewModel(
         initialValue = 0L,
     )
 
-    val overviewStats: StateFlow<InventoryOverviewStats?> = partsState.map { state ->
-        val parts = (state as? UiState.Success)?.data ?: return@map null
+    val overviewStats: StateFlow<InventoryOverviewStats?> = combine(
+        partsState,
+        movementsState,
+    ) { pState, mState ->
+        val parts = (pState as? UiState.Success)?.data ?: return@combine null
+        val movements = (mState as? UiState.Success)?.data ?: emptyList()
         val totalCost = parts.sumOf { it.totalCostValue }
         val totalRetail = parts.sumOf { it.totalRetailValue }
+        val projectedProfit = totalRetail - totalCost
+        val marginPct = if (totalCost > 0L) (projectedProfit.toDouble() / totalCost.toDouble()) * 100.0 else 0.0
+        val totalSales = movements.filter { it.movementType == MovementType.SALE }.sumOf { it.totalAmount }
+        val soldGrowthPct = if (totalCost > 0L) (totalSales.toDouble() / totalCost.toDouble()) * 100.0 else 0.0
+
         val totalUnits = parts.sumOf { maxOf(0L, it.quantity) }
         val negative = parts.count { it.quantity < 0L }
         val out = parts.count { it.quantity == 0L }
@@ -228,7 +280,10 @@ class InventoryViewModel(
             totalUnits = totalUnits,
             totalCostValue = totalCost,
             totalRetailValue = totalRetail,
-            projectedProfit = totalRetail - totalCost,
+            projectedProfit = projectedProfit,
+            profitMarginPercent = marginPct,
+            totalSalesRevenue = totalSales,
+            soldGrowthPercent = soldGrowthPct,
             negativeCount = negative,
             outOfStockCount = out,
             lowStockCount = low,
@@ -244,55 +299,102 @@ class InventoryViewModel(
     init {
         viewModelScope.launch {
             _isBusy.value = true
-            repository.ensureInitialCatalogSeeded()
-                .onSuccess { count ->
-                    if (count > 0) {
-                        _snackbarMessages.tryEmit("Nampidirina ho azy tao an-toerana ny kojakoja $count.")
+            // 1. Seed offline Room database only if both local and cloud are empty
+            val localParts = repository.getAllPartsOnce()
+            if (cloudSyncManager.isOnline()) {
+                cloudSyncManager.registerDeviceAndEnforceLimit(currentUserId)
+                    .onSuccess { evicted ->
+                        if (evicted > 0) {
+                            _snackbarMessages.tryEmit("Nakatona ny finday taloha ($evicted) satria tafiditra mihoatra ny 3.")
+                        }
                     }
+                val cloudPull = cloudSyncManager.pullAllFromCloud()
+                val cloudData = cloudPull.getOrNull()
+                if (cloudData != null && (cloudData.parts.isNotEmpty() || cloudData.movements.isNotEmpty() || cloudData.expenses.isNotEmpty())) {
+                    repository.mergeCloudSnapshot(cloudData)
+                } else if (localParts.isEmpty()) {
+                    repository.ensureInitialCatalogSeeded()
+                        .onSuccess { count ->
+                            if (count > 0) _snackbarMessages.tryEmit("Nampidirina ho azy ny kojakoja $count.")
+                        }
                 }
-                .onFailure { err ->
-                    _snackbarMessages.tryEmit(err.localizedMessage ?: "Tsy nahomby ny fanombohana ny tahiry.")
-                }
+                pushToCloudQuietly()
+            } else if (localParts.isEmpty()) {
+                repository.ensureInitialCatalogSeeded()
+                    .onSuccess { count ->
+                        if (count > 0) _snackbarMessages.tryEmit("Nampidirina ho azy (Offline) ny kojakoja $count.")
+                    }
+            }
             _isBusy.value = false
+        }
+
+        // Observe connectivity for auto-sync whenever data comes back online
+        viewModelScope.launch {
+            cloudSyncManager.observeNetworkAvailable().collect { available ->
+                val wasOffline = !_isOnline.value
+                _isOnline.value = available
+                if (available && wasOffline) {
+                    pushToCloudQuietly()
+                }
+            }
         }
     }
 
-    fun updateSearchQuery(query: String) {
-        _searchQuery.value = query
+    suspend fun prepareSignOutCleanup() {
+        if (cloudSyncManager.isOnline()) {
+            cloudSyncManager.deactivateCurrentDevice(currentUserId)
+        }
     }
 
-    fun selectFilter(filter: StockFilter) {
-        _selectedFilter.value = filter
+    private fun pushToCloudQuietly() {
+        if (!cloudSyncManager.isOnline() || _isSyncing.value) return
+        viewModelScope.launch {
+            _isSyncing.value = true
+            val parts = repository.getAllPartsOnce()
+            val movements = repository.getAllMovementsOnce()
+            val expenses = repository.getAllExpensesOnce()
+            cloudSyncManager.pushAllToCloud(parts, movements, expenses, displayName)
+            _isSyncing.value = false
+        }
     }
 
-    fun selectCategory(category: PartCategory?) {
-        _selectedCategory.value = category
+    fun syncNow() {
+        if (!cloudSyncManager.isOnline()) {
+            _snackbarMessages.tryEmit("Tsy misy aterineto (Offline) izao. Voatahiry ao anaty finday ny data.")
+            return
+        }
+        viewModelScope.launch {
+            _isSyncing.value = true
+            val pull = cloudSyncManager.pullAllFromCloud()
+            pull.getOrNull()?.let { repository.mergeCloudSnapshot(it) }
+            val parts = repository.getAllPartsOnce()
+            val movements = repository.getAllMovementsOnce()
+            val expenses = repository.getAllExpensesOnce()
+            cloudSyncManager.pushAllToCloud(parts, movements, expenses, displayName)
+                .onSuccess {
+                    _snackbarMessages.tryEmit("Voatahiry sy nifanaraka tamin'ny kaonty Gmail ny tahiry!")
+                }
+                .onFailure { err ->
+                    _snackbarMessages.tryEmit(err.localizedMessage ?: "Tsy nahomby ny fampifanarahana Gmail.")
+                }
+            _isSyncing.value = false
+        }
     }
 
-    fun selectExpenseCategory(category: ExpenseCategory?) {
-        _selectedExpenseCategory.value = category
-    }
-
+    fun updateSearchQuery(query: String) { _searchQuery.value = query }
+    fun selectFilter(filter: StockFilter) { _selectedFilter.value = filter }
+    fun selectCategory(category: PartCategory?) { _selectedCategory.value = category }
+    fun selectExpenseCategory(category: ExpenseCategory?) { _selectedExpenseCategory.value = category }
     fun applyQuickFilter(filter: StockFilter, category: PartCategory? = null) {
         _selectedFilter.value = filter
         _selectedCategory.value = category
     }
-
-    fun selectSortOption(option: SortOption) {
-        _sortOption.value = option
-    }
-
-    fun setCounterMode(mode: CounterMode) {
-        _counterMode.value = mode
-    }
-
-    fun onIncomingShareLink(link: String) {
-        _pendingImportLink.value = link
-    }
-
-    fun dismissPendingImportLink() {
-        _pendingImportLink.value = null
-    }
+    fun selectSortOption(option: SortOption) { _sortOption.value = option }
+    fun setCounterMode(mode: CounterMode) { _counterMode.value = mode }
+    fun onIncomingShareLink(link: String) { _pendingImportLink.value = link }
+    fun dismissPendingImportLink() { _pendingImportLink.value = null }
+    fun dismissReceipt() { _lastReceipt.value = null }
+    fun showReceipt(receipt: SaleReceipt) { _lastReceipt.value = receipt }
 
     fun updateCartQuantity(partId: String, delta: Long) {
         _counterCart.update { current ->
@@ -302,8 +404,45 @@ class InventoryViewModel(
         }
     }
 
-    fun clearCart() {
-        _counterCart.value = emptyMap()
+    fun setCartQuantity(partId: String, quantity: Long) {
+        _counterCart.update { current ->
+            val clamped = quantity.coerceIn(0L, 100000L)
+            if (clamped == 0L) current - partId else current + (partId to clamped)
+        }
+    }
+
+    fun clearCart() { _counterCart.value = emptyMap() }
+
+    fun onQrCodeScannedForCart(rawCode: String): Boolean {
+        val parts = (partsState.value as? UiState.Success)?.data ?: return false
+        val trimmed = rawCode.trim()
+        val matched = when {
+            trimmed.startsWith("${ShareLinkHelper.SCHEME}://", ignoreCase = true) -> {
+                val bundle = ShareLinkHelper.parseShareLinkOrCode(trimmed).getOrNull()
+                val first = bundle?.parts?.firstOrNull()
+                if (first != null) {
+                    parts.firstOrNull {
+                        it.name.equals(first.name, ignoreCase = true) ||
+                            (first.refCode.isNotBlank() && it.refCode.equals(first.refCode, ignoreCase = true))
+                    }
+                } else null
+            }
+            else -> {
+                parts.firstOrNull {
+                    it.id.equals(trimmed, ignoreCase = true) ||
+                        (it.refCode.isNotBlank() && it.refCode.equals(trimmed, ignoreCase = true)) ||
+                        it.name.equals(trimmed, ignoreCase = true)
+                }
+            }
+        }
+        return if (matched != null) {
+            updateCartQuantity(matched.id, 1L)
+            _snackbarMessages.tryEmit("Nampidirina tao anaty harona: ${matched.name}")
+            true
+        } else {
+            _snackbarMessages.tryEmit("Tsy hita ao an-tahiry io QR code io: ${trimmed.take(30)}")
+            false
+        }
     }
 
     fun commitCounter(note: String) {
@@ -319,13 +458,35 @@ class InventoryViewModel(
         viewModelScope.launch {
             _isBusy.value = true
             repository.commitCounterBatch(entries, mode, note)
-                .onSuccess { count ->
+                .onSuccess { receipt ->
                     _counterCart.value = emptyMap()
-                    val label = if (mode == CounterMode.SALE) "Varotra" else "Famerenana stock"
-                    _snackbarMessages.tryEmit("$label voasoratra ho an'ny kojakoja $count.")
+                    if (mode == CounterMode.SALE) {
+                        _lastReceipt.value = receipt
+                        _snackbarMessages.tryEmit("Varotra voasoratra! Afaka manao printsy 57mm.")
+                    } else {
+                        _snackbarMessages.tryEmit("Famerenana stock voasoratra ho an'ny kojakoja ${entries.size}.")
+                    }
+                    pushToCloudQuietly()
                 }
                 .onFailure { err ->
                     _snackbarMessages.tryEmit(err.localizedMessage ?: "Tsy nahomby ny fanoratana ny hetsika.")
+                }
+            _isBusy.value = false
+        }
+    }
+
+    fun voidMovementWithin24h(movement: StockMovement) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            repository.voidMovementWithin24h(movement.id)
+                .onSuccess { restoredPart ->
+                    _snackbarMessages.tryEmit("Voafafa ny varotra: naverina ny stock ${movement.partName}.")
+                    if (cloudSyncManager.isOnline()) {
+                        cloudSyncManager.deleteMovementInCloud(movement.id, restoredPart)
+                    }
+                }
+                .onFailure { err ->
+                    _snackbarMessages.tryEmit(err.localizedMessage ?: "Tsy azo fafana io hetsika io.")
                 }
             _isBusy.value = false
         }
@@ -337,6 +498,7 @@ class InventoryViewModel(
                 .onSuccess {
                     val action = if (delta < 0) "Lafo" else "Nampiana"
                     _snackbarMessages.tryEmit("$action ${kotlin.math.abs(delta)} × ${part.name}")
+                    pushToCloudQuietly()
                 }
                 .onFailure { err ->
                     _snackbarMessages.tryEmit(err.localizedMessage ?: "Tsy nahomby ny fanovana stock.")
@@ -358,18 +520,12 @@ class InventoryViewModel(
         viewModelScope.launch {
             _isBusy.value = true
             repository.upsertPart(
-                existingPartId = existingPartId,
-                refCode = refCode,
-                name = name,
-                category = category,
-                quantity = quantity,
-                purchasePrice = purchasePrice,
-                sellingPrice = sellingPrice,
-                lowStockThreshold = lowStockThreshold,
+                existingPartId, refCode, name, category, quantity, purchasePrice, sellingPrice, lowStockThreshold,
             ).onSuccess {
                 _snackbarMessages.tryEmit(
                     if (existingPartId == null) "Nampidirina ao an-tahiry ny $name." else "Nohavaozina ny $name."
                 )
+                pushToCloudQuietly()
                 onComplete()
             }.onFailure { err ->
                 _snackbarMessages.tryEmit(err.localizedMessage ?: "Tsy nahomby ny fitahirizana ny kojakoja.")
@@ -409,6 +565,7 @@ class InventoryViewModel(
                     _snackbarMessages.tryEmit(
                         if (existingId == null) "Voatahiry ny fandaniana: $title." else "Nohavaozina ny fandaniana."
                     )
+                    pushToCloudQuietly()
                     onComplete()
                 }
                 .onFailure { err ->
@@ -431,12 +588,93 @@ class InventoryViewModel(
         }
     }
 
+    fun saveShopSettings(shopName: String, phone: String, address: String) {
+        settingsManager.updateShopInfo(shopName, phone, address)
+        _snackbarMessages.tryEmit("Voatahiry ny mombamomba ny fivarotana.")
+        if (cloudSyncManager.isOnline()) {
+            viewModelScope.launch { cloudSyncManager.syncShopProfile(displayName) }
+        }
+    }
+
+    fun selectPrinter(name: String, address: String) {
+        settingsManager.updatePrinter(name, address)
+        _snackbarMessages.tryEmit("Printsy Bluetooth voafidy: $name")
+    }
+
+    fun activateLicense(rawCode: String): Result<String> {
+        val currentCode = settingsManager.settings.value.shortShopCode
+        val res = LicenseManager.validateCode(rawCode, currentCode)
+        return res.map { validated ->
+            settingsManager.updateLicense(validated.code, validated.plan, validated.expiryMillis)
+            if (cloudSyncManager.isOnline()) {
+                viewModelScope.launch { cloudSyncManager.syncShopProfile(displayName) }
+            }
+            "Lisansa voamarina: ${validated.plan.labelMg}"
+        }.onSuccess { msg ->
+            _snackbarMessages.tryEmit(msg)
+        }.onFailure { err ->
+            _snackbarMessages.tryEmit(err.localizedMessage ?: "Kaody lisansa tsy mety.")
+        }
+    }
+
+    suspend fun exportFullBackupJson(): String {
+        return BackupManager.encodeToJson(
+            settings = settingsManager.settings.value,
+            parts = repository.getAllPartsOnce(),
+            movements = repository.getAllMovementsOnce(),
+            expenses = repository.getAllExpensesOnce(),
+        )
+    }
+
+    fun restoreFullBackupJson(rawJson: String, replaceAll: Boolean) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val decoded = BackupManager.decodeFromJson(rawJson)
+            decoded.onSuccess { bundle ->
+                repository.restoreFromBackup(bundle, replaceAll)
+                    .onSuccess {
+                        if (bundle.shopName.isNotBlank()) {
+                            settingsManager.updateShopInfo(bundle.shopName, bundle.phone, bundle.address)
+                        }
+                        pushToCloudQuietly()
+                        _snackbarMessages.tryEmit("Naverina soa aman-tsara: kojakoja ${bundle.parts.size}, fandaniana ${bundle.expenses.size}.")
+                    }
+                    .onFailure { err ->
+                        _snackbarMessages.tryEmit(err.localizedMessage ?: "Tsy nahomby ny famerenana backup.")
+                    }
+            }.onFailure { err ->
+                _snackbarMessages.tryEmit(err.localizedMessage ?: "Rakitra backup tsy mety.")
+            }
+            _isBusy.value = false
+        }
+    }
+
+    fun deleteGmailCloudData(alsoClearLocal: Boolean) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            if (cloudSyncManager.isOnline()) {
+                cloudSyncManager.deleteAllCloudData()
+                    .onSuccess { count ->
+                        if (alsoClearLocal) repository.clearAllLocalData()
+                        _snackbarMessages.tryEmit("Voafafa ny tahiry tao anaty Gmail ($count).")
+                    }
+                    .onFailure { err ->
+                        _snackbarMessages.tryEmit(err.localizedMessage ?: "Tsy nahomby ny famafana tahiry Gmail.")
+                    }
+            } else {
+                _snackbarMessages.tryEmit("Mila aterineto vao afaka mamafa ny tahiry ao anaty Gmail.")
+            }
+            _isBusy.value = false
+        }
+    }
+
     fun importCsv(csvText: String, onComplete: () -> Unit) {
         viewModelScope.launch {
             _isBusy.value = true
             repository.importCsvRows(csvText)
                 .onSuccess { count ->
                     _snackbarMessages.tryEmit("Nampidirina ny kojakoja $count avy amin'ny CSV.")
+                    pushToCloudQuietly()
                     onComplete()
                 }
                 .onFailure { err ->
@@ -453,6 +691,7 @@ class InventoryViewModel(
                 .onSuccess { (partsCount, expCount) ->
                     _pendingImportLink.value = null
                     _snackbarMessages.tryEmit("Nampidirina: kojakoja $partsCount sy fandaniana $expCount.")
+                    pushToCloudQuietly()
                     onComplete()
                 }
                 .onFailure { err ->

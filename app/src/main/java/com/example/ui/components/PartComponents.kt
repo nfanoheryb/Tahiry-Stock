@@ -132,6 +132,8 @@ fun PartDetailContent(
 ) {
     val workshop = LocalWorkshopColors.current
     var showDeleteConfirm by remember { mutableStateOf(false) }
+    var showRestockDialog by remember { mutableStateOf(false) }
+    var restockQtyText by remember { mutableStateOf("10") }
 
     Column(
         modifier = modifier
@@ -295,6 +297,18 @@ fun PartDetailContent(
             }
         }
 
+        OutlinedButton(
+            onClick = { showRestockDialog = true },
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp)
+                .testTag("detail_custom_restock_button"),
+        ) {
+            Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(6.dp))
+            Text("Ampiana stock (entana tonga)")
+        }
+
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -360,6 +374,51 @@ fun PartDetailContent(
             },
             dismissButton = {
                 TextButton(onClick = { showDeleteConfirm = false }) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            },
+        )
+    }
+
+    if (showRestockDialog) {
+        AlertDialog(
+            onDismissRequest = { showRestockDialog = false },
+            title = { Text("Entana tonga (+ Stock)") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "${part.name} (Stock izao: ${formatCompactNumber(part.quantity)})",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    OutlinedTextField(
+                        value = restockQtyText,
+                        onValueChange = { restockQtyText = it.filter { ch -> ch.isDigit() }.take(6) },
+                        label = { Text("Isan'ny entana tonga") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("custom_restock_input"),
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = (restockQtyText.toLongOrNull() ?: 0L) > 0L,
+                    onClick = {
+                        val qty = restockQtyText.toLongOrNull() ?: 0L
+                        if (qty > 0L) {
+                            onQuickAdjust(qty, MovementType.RESTOCK)
+                        }
+                        showRestockDialog = false
+                    },
+                    modifier = Modifier.testTag("confirm_custom_restock_button"),
+                ) {
+                    Text("Ampidirina")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRestockDialog = false }) {
                     Text(stringResource(R.string.action_cancel))
                 }
             },

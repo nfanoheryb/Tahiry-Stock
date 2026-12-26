@@ -34,15 +34,19 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.credentials.CredentialManager
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -53,18 +57,28 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.example.auth.AuthScreen
+import com.example.auth.authStateFlow
+import com.example.auth.signOut
+import com.example.data.CloudSyncManager
 import com.example.data.InventoryRepository
 import com.example.data.ShareLinkHelper
+import com.example.data.ShopSettingsManager
 import com.example.model.UiState
 import com.example.ui.components.QrShareDialog
+import com.example.ui.components.ReceiptPrintDialog
 import com.example.ui.components.ShareLinkImportDialog
 import com.example.ui.screens.CounterScreen
 import com.example.ui.screens.ExpensesScreen
 import com.example.ui.screens.InventoryScreen
 import com.example.ui.screens.LedgerScreen
 import com.example.ui.screens.OverviewScreen
+import com.example.ui.screens.SettingsScreen
 import com.example.ui.theme.TahiryStockTheme
 import com.example.viewmodel.InventoryViewModel
+import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseUser
+import com.google.firebase.auth.auth
 import kotlinx.coroutines.flow.MutableStateFlow
 
 const val ROUTE_OVERVIEW = "overview"
@@ -72,6 +86,7 @@ const val ROUTE_INVENTORY = "inventory"
 const val ROUTE_COUNTER = "counter"
 const val ROUTE_EXPENSES = "expenses"
 const val ROUTE_LEDGER = "ledger"
+const val ROUTE_SETTINGS = "settings"
 
 private data class NavDestination(
     val route: String,
@@ -128,10 +143,29 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             TahiryStockTheme {
-                OfflineTahiryShell(
-                    incomingShareLinkFlow = incomingShareLink,
-                    onConsumeIncomingLink = { incomingShareLink.value = null },
-                )
+                val user by remember { Firebase.auth.authStateFlow() }
+                    .collectAsStateWithLifecycle(initialValue = Firebase.auth.currentUser)
+                var revokedMessage by remember { mutableStateOf<String?>(null) }
+
+                val currentUser = user
+                if (currentUser == null) {
+                    AuthScreen(
+                        revokedMessage = revokedMessage,
+                        onDismissRevokedMessage = { revokedMessage = null },
+                        onAuthSuccess = { revokedMessage = null },
+                    )
+                } else {
+                    key(currentUser.uid) {
+                        AuthenticatedTahiryShell(
+                            user = currentUser,
+                            incomingShareLinkFlow = incomingShareLink,
+                            onConsumeIncomingLink = { incomingShareLink.value = null },
+                            onDeviceRevoked = {
+                                revokedMessage = "Nikatona ity finday ity satria nisy finday faha-4 niditra taminao Gmail."
+                            },
+                        )
+                    }
+                }
             }
         }
     }
@@ -153,22 +187,48 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun OfflineTahiryShell(
+private fun AuthenticatedTahiryShell(
+    user: FirebaseUser,
     incomingShareLinkFlow: MutableStateFlow<String?>,
     onConsumeIncomingLink: () -> Unit,
+    onDeviceRevoked: () -> Unit,
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val credentialManager = remember { CredentialManager.create(context) }
+
     val viewModel: InventoryViewModel = viewModel(
+        key = user.uid,
         factory = viewModelFactory {
             initializer {
                 val app = checkNotNull(this[APPLICATION_KEY]) {
                     "APPLICATION_KEY missing from CreationExtras"
                 }
+                val settingsManager = ShopSettingsManager(app.applicationContext)
+                val cloudSyncManager = CloudSyncManager(app.applicationContext, settingsManager)
                 InventoryViewModel(
                     repository = InventoryRepository(app.applicationContext),
+                    settingsManager = settingsManager,
+                    cloudSyncManager = cloudSyncManager,
+                    currentUserId = user.uid,
+                    displayName = user.displayName ?: "Mpivarotra",
+                    userEmail = user.email.orEmpty(),
                 )
             }
         }
     )
+
+    val isDeviceRevoked by viewModel.isDeviceRevoked.collectAsStateWithLifecycle()
+    LaunchedEffect(isDeviceRevoked) {
+        if (isDeviceRevoked) {
+            onDeviceRevoked()
+            signOut(
+                credentialManager = credentialManager,
+                scope = scope,
+                beforeSignOut = {},
+            )
+        }
+    }
 
     val incomingLink by incomingShareLinkFlow.collectAsStateWithLifecycle()
     LaunchedEffect(incomingLink) {
@@ -179,6 +239,10 @@ private fun OfflineTahiryShell(
         }
     }
 
+    val shopSettings by viewModel.shopSettings.collectAsStateWithLifecycle()
+    val activeDevices by viewModel.activeDevices.collectAsStateWithLifecycle()
+    val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
+    val isSyncing by viewModel.isSyncing.collectAsStateWithLifecycle()
     val partsState by viewModel.partsState.collectAsStateWithLifecycle()
     val movementsState by viewModel.movementsState.collectAsStateWithLifecycle()
     val expensesState by viewModel.expensesState.collectAsStateWithLifecycle()
@@ -194,6 +258,7 @@ private fun OfflineTahiryShell(
     val counterMode by viewModel.counterMode.collectAsStateWithLifecycle()
     val counterCart by viewModel.counterCart.collectAsStateWithLifecycle()
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
+    val lastReceipt by viewModel.lastReceipt.collectAsStateWithLifecycle()
     val pendingImportLink by viewModel.pendingImportLink.collectAsStateWithLifecycle()
 
     var showFullQrDialog by remember { mutableStateOf(false) }
@@ -209,6 +274,7 @@ private fun OfflineTahiryShell(
     val navController = rememberNavController()
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = navBackStackEntry?.destination?.route ?: ROUTE_OVERVIEW
+    val showNavigationChrome = currentRoute != ROUTE_SETTINGS
 
     fun navigateToTab(route: String) {
         navController.navigate(route) {
@@ -220,14 +286,20 @@ private fun OfflineTahiryShell(
         }
     }
 
+    fun openSettings() {
+        navController.navigate(ROUTE_SETTINGS) {
+            launchSingleTop = true
+        }
+    }
+
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val useRail = maxWidth >= 840.dp
+        val useRail = maxWidth >= 840.dp && showNavigationChrome
 
         Scaffold(
             contentWindowInsets = WindowInsets.safeDrawing,
             snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
             bottomBar = {
-                if (!useRail) {
+                if (!useRail && showNavigationChrome) {
                     NavigationBar {
                         Destinations.forEach { dest ->
                             val selected = currentRoute == dest.route
@@ -292,6 +364,9 @@ private fun OfflineTahiryShell(
                 ) {
                     composable(ROUTE_OVERVIEW) {
                         OverviewScreen(
+                            shopName = shopSettings.shopName,
+                            isOnline = isOnline,
+                            isSyncing = isSyncing,
                             partsState = partsState,
                             stats = overviewStats,
                             movementsState = movementsState,
@@ -302,6 +377,7 @@ private fun OfflineTahiryShell(
                             },
                             onOpenExpenses = { navigateToTab(ROUTE_EXPENSES) },
                             onOpenQrShare = { showFullQrDialog = true },
+                            onOpenSettings = ::openSettings,
                             onOpenLedger = { navigateToTab(ROUTE_LEDGER) },
                         )
                     }
@@ -333,6 +409,8 @@ private fun OfflineTahiryShell(
                             isBusy = isBusy,
                             onModeChange = viewModel::setCounterMode,
                             onUpdateQuantity = viewModel::updateCartQuantity,
+                            onSetQuantity = viewModel::setCartQuantity,
+                            onQrScanned = viewModel::onQrCodeScannedForCart,
                             onClearCart = viewModel::clearCart,
                             onCommit = viewModel::commitCounter,
                         )
@@ -357,11 +435,49 @@ private fun OfflineTahiryShell(
                             onImportCsv = viewModel::importCsv,
                             onShowFullQr = { showFullQrDialog = true },
                             onOpenLinkImport = { showManualImportDialog = true },
+                            onVoidMovement = viewModel::voidMovementWithin24h,
+                            onReprintReceipt = viewModel::showReceipt,
+                            onOpenSettings = ::openSettings,
+                        )
+                    }
+                    composable(ROUTE_SETTINGS) {
+                        SettingsScreen(
+                            userEmail = viewModel.userEmail,
+                            displayName = viewModel.displayName,
+                            settings = shopSettings,
+                            activeDevices = activeDevices,
+                            isOnline = isOnline,
+                            isSyncing = isSyncing,
+                            isBusy = isBusy,
+                            onBack = { navController.popBackStack() },
+                            onSyncNow = viewModel::syncNow,
+                            onSaveShopInfo = viewModel::saveShopSettings,
+                            onSelectPrinter = viewModel::selectPrinter,
+                            onActivateLicense = viewModel::activateLicense,
+                            onExportBackupJson = viewModel::exportFullBackupJson,
+                            onRestoreBackupJson = viewModel::restoreFullBackupJson,
+                            onDeleteCloudData = viewModel::deleteGmailCloudData,
+                            onSignOut = {
+                                signOut(
+                                    credentialManager = credentialManager,
+                                    scope = scope,
+                                    beforeSignOut = { viewModel.prepareSignOutCleanup() },
+                                )
+                            },
                         )
                     }
                 }
             }
         }
+    }
+
+    lastReceipt?.let { receipt ->
+        ReceiptPrintDialog(
+            settings = shopSettings,
+            receipt = receipt,
+            onOpenSettings = ::openSettings,
+            onDismiss = viewModel::dismissReceipt,
+        )
     }
 
     if (showFullQrDialog) {

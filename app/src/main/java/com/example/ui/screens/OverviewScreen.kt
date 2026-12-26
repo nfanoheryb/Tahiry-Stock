@@ -20,13 +20,17 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.outlined.TrendingUp
+import androidx.compose.material.icons.outlined.CloudDone
 import androidx.compose.material.icons.outlined.CloudOff
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Inventory2
 import androidx.compose.material.icons.outlined.Payments
+import androidx.compose.material.icons.outlined.Print
 import androidx.compose.material.icons.outlined.ProductionQuantityLimits
 import androidx.compose.material.icons.outlined.QrCode2
 import androidx.compose.material.icons.outlined.Sell
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -68,6 +72,9 @@ import com.example.viewmodel.StockFilter
 
 @Composable
 fun OverviewScreen(
+    shopName: String,
+    isOnline: Boolean,
+    isSyncing: Boolean,
     partsState: UiState<List<SparePart>>,
     stats: InventoryOverviewStats?,
     movementsState: UiState<List<StockMovement>>,
@@ -75,6 +82,7 @@ fun OverviewScreen(
     onAlertClick: (StockFilter) -> Unit,
     onOpenExpenses: () -> Unit,
     onOpenQrShare: () -> Unit,
+    onOpenSettings: () -> Unit,
     onOpenLedger: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -117,12 +125,12 @@ fun OverviewScreen(
                                 verticalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
                                 Text(
-                                    text = stringResource(R.string.overview_title),
+                                    text = shopName.ifBlank { stringResource(R.string.overview_title) },
                                     style = MaterialTheme.typography.headlineMedium,
                                     color = MaterialTheme.colorScheme.onBackground,
                                 )
                                 Surface(
-                                    color = workshop.healthyContainer,
+                                    color = if (isOnline) workshop.healthyContainer else workshop.warningContainer,
                                     shape = RoundedCornerShape(8.dp),
                                 ) {
                                     Row(
@@ -131,32 +139,53 @@ fun OverviewScreen(
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Outlined.CloudOff,
+                                            imageVector = if (isOnline) Icons.Outlined.CloudDone else Icons.Outlined.CloudOff,
                                             contentDescription = null,
-                                            tint = workshop.healthy,
+                                            tint = if (isOnline) workshop.healthy else workshop.warning,
                                             modifier = Modifier.size(14.dp),
                                         )
                                         Text(
-                                            text = stringResource(R.string.overview_offline_badge),
+                                            text = when {
+                                                isSyncing -> "SYNCHRONISATION..."
+                                                isOnline -> "ONLINE • GMAIL SYNC"
+                                                else -> "OFFLINE • AN-FINDAY"
+                                            },
                                             style = MonoSmallStyle,
-                                            color = workshop.healthy,
+                                            color = if (isOnline) workshop.healthy else workshop.warning,
                                         )
                                     }
                                 }
                             }
-                            Surface(
-                                color = MaterialTheme.colorScheme.primaryContainer,
-                                shape = RoundedCornerShape(12.dp),
-                            ) {
-                                IconButton(
-                                    onClick = onOpenQrShare,
-                                    modifier = Modifier.testTag("overview_qr_button"),
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.primaryContainer,
+                                    shape = RoundedCornerShape(12.dp),
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.QrCode2,
-                                        contentDescription = stringResource(R.string.ledger_show_qr),
-                                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    )
+                                    IconButton(
+                                        onClick = onOpenQrShare,
+                                        modifier = Modifier.testTag("overview_qr_button"),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.QrCode2,
+                                            contentDescription = stringResource(R.string.ledger_show_qr),
+                                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        )
+                                    }
+                                }
+                                Surface(
+                                    color = MaterialTheme.colorScheme.secondaryContainer,
+                                    shape = RoundedCornerShape(12.dp),
+                                ) {
+                                    IconButton(
+                                        onClick = onOpenSettings,
+                                        modifier = Modifier.testTag("overview_settings_button"),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Settings,
+                                            contentDescription = "Paramètres",
+                                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -434,6 +463,22 @@ private fun HeroValuationCard(stats: InventoryOverviewStats) {
                         modifier = Modifier.weight(1f),
                     )
                 }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    HeroMiniStat(
+                        label = "Tombony (%)",
+                        value = String.format(java.util.Locale.US, "+%.1f%%", stats.profitMarginPercent),
+                        modifier = Modifier.weight(1f),
+                    )
+                    HeroMiniStat(
+                        label = "Mitombo mitaha lafo",
+                        value = String.format(java.util.Locale.US, "%.1f%%", stats.soldGrowthPercent),
+                        modifier = Modifier.weight(1f),
+                    )
+                }
             }
         }
     }
@@ -522,7 +567,12 @@ private fun AlertStatTile(
 }
 
 @Composable
-fun MovementRowCard(movement: StockMovement) {
+fun MovementRowCard(
+    movement: StockMovement,
+    canVoidWithin24h: Boolean = false,
+    onVoidMovement: (() -> Unit)? = null,
+    onReprintReceipt: (() -> Unit)? = null,
+) {
     val workshop = LocalWorkshopColors.current
     val isSale = movement.movementType == MovementType.SALE
     val badgeBg = if (isSale) workshop.healthyContainer else MaterialTheme.colorScheme.primaryContainer
@@ -533,59 +583,97 @@ fun MovementRowCard(movement: StockMovement) {
         shape = MaterialTheme.shapes.medium,
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Row(
-            modifier = Modifier.padding(14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Surface(
-                color = badgeBg,
-                shape = RoundedCornerShape(10.dp),
-                modifier = Modifier.size(40.dp),
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = if (isSale) Icons.Outlined.Sell else Icons.AutoMirrored.Outlined.TrendingUp,
-                        contentDescription = null,
-                        tint = badgeFg,
-                        modifier = Modifier.size(20.dp),
+                Surface(
+                    color = badgeBg,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.size(40.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = if (isSale) Icons.Outlined.Sell else Icons.AutoMirrored.Outlined.TrendingUp,
+                            contentDescription = null,
+                            tint = badgeFg,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
+
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = movement.partName,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    val subtitle = buildString {
+                        append(movement.movementType.label)
+                        append(" • ")
+                        append(formatTimestamp(movement.createdAt))
+                        if (movement.note.isNotBlank()) {
+                            append(" • ")
+                            append(movement.note)
+                        }
+                    }
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+
+                Column(horizontalAlignment = Alignment.End) {
+                    Text(
+                        text = formatSignedDelta(movement.quantityDelta),
+                        style = MonoMediumStyle,
+                        color = if (movement.quantityDelta < 0L) workshop.danger else workshop.healthy,
+                    )
+                    Text(
+                        text = formatAriary(movement.totalAmount),
+                        style = MonoSmallStyle,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
 
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = movement.partName,
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                val subtitle = buildString {
-                    append(movement.movementType.label)
-                    append(" • ")
-                    append(formatTimestamp(movement.createdAt))
-                    if (movement.note.isNotBlank()) {
-                        append(" • ")
-                        append(movement.note)
+            if (onReprintReceipt != null || onVoidMovement != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (isSale && onReprintReceipt != null) {
+                        TextButton(onClick = onReprintReceipt) {
+                            Icon(Icons.Outlined.Print, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.size(4.dp))
+                            Text("Resia 57mm")
+                        }
+                    }
+                    if (onVoidMovement != null) {
+                        if (canVoidWithin24h) {
+                            TextButton(onClick = onVoidMovement) {
+                                Icon(
+                                    Icons.Outlined.DeleteOutline,
+                                    contentDescription = null,
+                                    tint = workshop.danger,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Spacer(Modifier.size(4.dp))
+                                Text("Fafao (<24h)", color = workshop.danger)
+                            }
+                        } else {
+                            Text(
+                                text = "Tsy azo fafana (>24h)",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 8.dp),
+                            )
+                        }
                     }
                 }
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-
-            Column(horizontalAlignment = Alignment.End) {
-                Text(
-                    text = formatSignedDelta(movement.quantityDelta),
-                    style = MonoMediumStyle,
-                    color = if (movement.quantityDelta < 0L) workshop.danger else workshop.healthy,
-                )
-                Text(
-                    text = formatAriary(movement.totalAmount),
-                    style = MonoSmallStyle,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
             }
         }
     }

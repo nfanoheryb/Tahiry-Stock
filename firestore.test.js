@@ -236,7 +236,7 @@ test("Cross-user isolation: Bob cannot read or write Alice's parts or movements"
   );
 });
 
-test("Owner can record immutable StockMovement and cannot mutate existing movements", async () => {
+test("Owner can record and delete StockMovement (24h void) and cannot mutate existing movements", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const created = new Date(Date.now() - 5000);
 
@@ -258,7 +258,7 @@ test("Owner can record immutable StockMovement and cannot mutate existing moveme
     aliceDb.collection("users").doc(ALICE_UID).collection("movements").orderBy("createdAt", "desc").get()
   );
 
-  // Movements are append-only: update must fail
+  // Movements cannot be updated
   await assertFails(
     aliceDb.collection("users").doc(ALICE_UID).collection("movements").doc("mov_1").update({
       totalAmount: 999999,
@@ -277,6 +277,116 @@ test("Owner can record immutable StockMovement and cannot mutate existing moveme
       totalAmount: 0,
       note: "Invalid zero delta",
       createdAt: created,
+    })
+  );
+
+  // Owner can delete movement (24h void)
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("movements").doc("mov_1").delete()
+  );
+});
+
+test("Owner can manage DeviceSessions and cross-user access is denied", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const ts = new Date(Date.now() - 2000);
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("devices").doc("dev_1").set({
+      userId: ALICE_UID,
+      deviceName: "Redmi Note 12",
+      active: true,
+      loginAt: ts,
+      lastSeenAt: ts,
+    })
+  );
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("devices").doc("dev_1").update({
+      active: false,
+      lastSeenAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("devices").get());
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("devices").doc("dev_1").get());
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("devices").doc("dev_2").set({
+      userId: BOB_UID,
+      deviceName: "Attacker",
+      active: true,
+      loginAt: ts,
+      lastSeenAt: ts,
+    })
+  );
+});
+
+test("Owner can create, update, and delete Expenses; negative amounts and cross-user denied", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const ts = new Date(Date.now() - 3000);
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("expenses").doc("exp_1").set({
+      userId: ALICE_UID,
+      title: "Jiro sy Rano",
+      category: "Jiro/Rano",
+      amount: 45000,
+      note: "Volana",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("expenses").doc("exp_1").update({
+      amount: 50000,
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("expenses").doc("exp_neg").set({
+      userId: ALICE_UID,
+      title: "Bad",
+      category: "Hafa",
+      amount: -500,
+      note: "",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("expenses").get());
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("expenses").doc("exp_1").delete()
+  );
+});
+
+test("ShopProfile allows phone, address, and license fields; invalid licensePlan rejected", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const ts = new Date(Date.now() - 3000);
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      displayName: "Alice",
+      shopName: "Tahiry Stock Analakely",
+      phone: "0340000000",
+      address: "Antananarivo",
+      catalogSeeded: true,
+      licenseCode: "TS-30D-ALL-12345678",
+      licensePlan: "DAYS_30",
+      licenseExpiryMillis: Date.now() + 86400000,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      licensePlan: "INVALID_PLAN",
+      updatedAt: new Date(Date.now() - 1000),
     })
   );
 });

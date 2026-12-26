@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,20 +17,28 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.outlined.Clear
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.PointOfSale
+import androidx.compose.material.icons.outlined.QrCodeScanner
 import androidx.compose.material.icons.outlined.Remove
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.ShoppingCart
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -38,6 +47,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -47,11 +57,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.CounterMode
 import com.example.model.SparePart
 import com.example.model.UiState
+import com.example.ui.components.QrScannerDialog
 import com.example.ui.components.RefCodeChip
 import com.example.ui.formatAriary
 import com.example.ui.formatCompactNumber
@@ -60,6 +73,7 @@ import com.example.ui.theme.MonoLargeStyle
 import com.example.ui.theme.MonoMediumStyle
 import com.example.ui.theme.MonoSmallStyle
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CounterScreen(
     partsState: UiState<List<SparePart>>,
@@ -68,12 +82,16 @@ fun CounterScreen(
     isBusy: Boolean,
     onModeChange: (CounterMode) -> Unit,
     onUpdateQuantity: (String, Long) -> Unit,
+    onSetQuantity: (String, Long) -> Unit,
+    onQrScanned: (String) -> Boolean,
     onClearCart: () -> Unit,
     onCommit: (note: String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var query by remember { mutableStateOf("") }
     var note by remember { mutableStateOf("") }
+    var showQrScanner by remember { mutableStateOf(false) }
+    var showCartSheet by remember { mutableStateOf(false) }
     val workshop = LocalWorkshopColors.current
 
     val allParts = (partsState as? UiState.Success)?.data ?: emptyList()
@@ -86,7 +104,6 @@ fun CounterScreen(
                 it.name.contains(q, ignoreCase = true) || it.refCode.contains(q, ignoreCase = true)
             }
         }
-        // Keep selected cart items pinned at top for easy review
         matching.sortedByDescending { (cart[it.id] ?: 0L) > 0L }
     }
 
@@ -137,24 +154,48 @@ fun CounterScreen(
                     }
                 }
 
-                OutlinedTextField(
-                    value = query,
-                    onValueChange = { query = it },
-                    placeholder = { Text(stringResource(R.string.counter_search_hint)) },
-                    leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
-                    trailingIcon = {
-                        if (query.isNotEmpty()) {
-                            IconButton(onClick = { query = "" }) {
-                                Icon(Icons.Outlined.Clear, contentDescription = "Fafao ny fikarohana")
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    OutlinedTextField(
+                        value = query,
+                        onValueChange = { query = it },
+                        placeholder = { Text(stringResource(R.string.counter_search_hint)) },
+                        leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
+                        trailingIcon = {
+                            if (query.isNotEmpty()) {
+                                IconButton(onClick = { query = "" }) {
+                                    Icon(Icons.Outlined.Clear, contentDescription = "Fafao ny fikarohana")
+                                }
                             }
+                        },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("counter_search_input"),
+                    )
+
+                    Surface(
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        shape = RoundedCornerShape(14.dp),
+                    ) {
+                        IconButton(
+                            onClick = { showQrScanner = true },
+                            modifier = Modifier
+                                .size(54.dp)
+                                .testTag("counter_qr_scan_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.QrCodeScanner,
+                                contentDescription = "Scanner QR Code",
+                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                            )
                         }
-                    },
-                    singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("counter_search_input"),
-                )
+                    }
+                }
             }
 
             when (partsState) {
@@ -187,7 +228,10 @@ fun CounterScreen(
                                     }
                                 ),
                                 shape = MaterialTheme.shapes.medium,
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onUpdateQuantity(part.id, 1L) }
+                                    .testTag("counter_item_${part.id}"),
                             ) {
                                 Row(
                                     modifier = Modifier.padding(12.dp),
@@ -239,7 +283,10 @@ fun CounterScreen(
                                             Text(
                                                 text = qtyInCart.toString(),
                                                 style = MonoMediumStyle,
-                                                modifier = Modifier.padding(horizontal = 6.dp),
+                                                fontWeight = FontWeight.Bold,
+                                                modifier = Modifier
+                                                    .clickable { showCartSheet = true }
+                                                    .padding(horizontal = 8.dp),
                                             )
                                         }
                                         Surface(
@@ -268,7 +315,7 @@ fun CounterScreen(
                 }
             }
 
-            // Sticky Checkout Footer when cart has items
+            // Sticky Harona (Cart) Footer
             if (cartEntries.isNotEmpty()) {
                 Surface(
                     color = MaterialTheme.colorScheme.surface,
@@ -277,8 +324,8 @@ fun CounterScreen(
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -287,7 +334,7 @@ fun CounterScreen(
                         ) {
                             Column {
                                 Text(
-                                    text = "Karazana ${cartEntries.size} • Isa $totalUnits",
+                                    text = "Harona: karazana ${cartEntries.size} • isa $totalUnits",
                                     style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -298,31 +345,27 @@ fun CounterScreen(
                                 )
                                 if (mode == CounterMode.SALE) {
                                     Text(
-                                        text = "Tombony vinavinaina: +${formatAriary(estimatedProfit)}",
+                                        text = "Tombony: +${formatAriary(estimatedProfit)}",
                                         style = MonoSmallStyle,
                                         color = workshop.healthy,
                                     )
                                 }
                             }
-                            TextButton(onClick = onClearCart) {
-                                Text(stringResource(R.string.counter_clear))
+                            OutlinedButton(
+                                onClick = { showCartSheet = true },
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("open_cart_sheet_button"),
+                            ) {
+                                Icon(Icons.Outlined.ShoppingCart, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Hijery Harona")
                             }
                         }
 
-                        OutlinedTextField(
-                            value = note,
-                            onValueChange = { if (it.length <= 200) note = it },
-                            placeholder = { Text(stringResource(R.string.counter_note_hint)) },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-
                         Button(
                             enabled = !isBusy,
-                            onClick = {
-                                onCommit(note)
-                                note = ""
-                            },
+                            onClick = { showCartSheet = true },
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = if (mode == CounterMode.SALE) {
                                     MaterialTheme.colorScheme.secondary
@@ -333,16 +376,16 @@ fun CounterScreen(
                             shape = RoundedCornerShape(14.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(52.dp)
+                                .height(50.dp)
                                 .testTag("commit_counter_button"),
                         ) {
                             Icon(Icons.Outlined.PointOfSale, contentDescription = null)
                             Spacer(Modifier.width(8.dp))
                             Text(
                                 text = if (mode == CounterMode.SALE) {
-                                    stringResource(R.string.counter_complete_sale)
+                                    "Ekena ny varotra (${formatAriary(totalValue)})"
                                 } else {
-                                    stringResource(R.string.counter_confirm_restock)
+                                    "Hamafiso famerenana stock"
                                 },
                                 style = MaterialTheme.typography.titleMedium,
                             )
@@ -351,5 +394,168 @@ fun CounterScreen(
                 }
             }
         }
+    }
+
+    // Editable Harona Modal Sheet (supports -1 / +1 AND direct numeric typing)
+    if (showCartSheet && cartEntries.isNotEmpty()) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showCartSheet = false },
+            sheetState = sheetState,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "Harona (${cartEntries.size})",
+                        style = MaterialTheme.typography.headlineSmall,
+                    )
+                    TextButton(onClick = {
+                        onClearCart()
+                        showCartSheet = false
+                    }) {
+                        Text(stringResource(R.string.counter_clear))
+                    }
+                }
+
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(260.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    items(cartEntries, key = { it.first.id }) { (part, qty) ->
+                        var qtyText by remember(part.id, qty) { mutableStateOf(qty.toString()) }
+                        val unitPrice = if (mode == CounterMode.SALE) part.sellingPrice else part.purchasePrice
+
+                        Card(
+                            colors = CardDefaults.cardColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                            ),
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(part.name, style = MaterialTheme.typography.titleSmall)
+                                        Text(
+                                            text = "${formatAriary(unitPrice)} × $qty = ${formatAriary(unitPrice * qty)}",
+                                            style = MonoSmallStyle,
+                                            color = MaterialTheme.colorScheme.primary,
+                                        )
+                                    }
+                                    IconButton(onClick = { onSetQuantity(part.id, 0L) }) {
+                                        Icon(
+                                            Icons.Outlined.DeleteOutline,
+                                            contentDescription = "Esory",
+                                            tint = MaterialTheme.colorScheme.error,
+                                        )
+                                    }
+                                }
+
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    OutlinedButton(
+                                        onClick = { onUpdateQuantity(part.id, -1L) },
+                                        modifier = Modifier.height(48.dp),
+                                    ) {
+                                        Text("-1")
+                                    }
+                                    OutlinedTextField(
+                                        value = qtyText,
+                                        onValueChange = { raw ->
+                                            val digits = raw.filter { it.isDigit() }.take(5)
+                                            qtyText = digits
+                                            val parsed = digits.toLongOrNull()
+                                            if (parsed != null && parsed > 0L) {
+                                                onSetQuantity(part.id, parsed)
+                                            }
+                                        },
+                                        label = { Text("Isany") },
+                                        singleLine = true,
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("cart_qty_input_${part.id}"),
+                                    )
+                                    OutlinedButton(
+                                        onClick = { onUpdateQuantity(part.id, 1L) },
+                                        modifier = Modifier.height(48.dp),
+                                    ) {
+                                        Text("+1")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                HorizontalDivider()
+
+                OutlinedTextField(
+                    value = note,
+                    onValueChange = { if (it.length <= 200) note = it },
+                    placeholder = { Text(stringResource(R.string.counter_note_hint)) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text("Totaly", style = MaterialTheme.typography.titleMedium)
+                    Text(formatAriary(totalValue), style = MonoLargeStyle, color = MaterialTheme.colorScheme.primary)
+                }
+
+                Button(
+                    enabled = !isBusy,
+                    onClick = {
+                        onCommit(note)
+                        note = ""
+                        showCartSheet = false
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(52.dp)
+                        .testTag("confirm_cart_sale_button"),
+                ) {
+                    Icon(Icons.Outlined.PointOfSale, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        if (mode == CounterMode.SALE) "Ekena & Aseho Resia 57mm"
+                        else "Hamafiso famerenana stock"
+                    )
+                }
+                Spacer(Modifier.height(16.dp))
+            }
+        }
+    }
+
+    if (showQrScanner) {
+        QrScannerDialog(
+            title = "Scanner QR (Harona)",
+            onCodeScanned = { code ->
+                showQrScanner = false
+                onQrScanned(code)
+            },
+            onDismiss = { showQrScanner = false },
+        )
     }
 }

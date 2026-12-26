@@ -185,17 +185,27 @@ class InventoryRepository(
         }
     }
 
+    suspend fun getAllPartsOnce(): List<SparePart> =
+        partDao.getAllPartsOnce().map { it.toModel() }
+
+    suspend fun getAllMovementsOnce(): List<StockMovement> =
+        movementDao.getAllMovementsOnce().map { it.toModel() }
+
+    suspend fun getAllExpensesOnce(): List<Expense> =
+        expenseDao.getAllExpensesOnce().map { it.toModel() }
+
     suspend fun commitCounterBatch(
         entries: List<CounterBatchItem>,
         mode: CounterMode,
         note: String,
-    ): Result<Int> {
+    ): Result<SaleReceipt> {
         return try {
             require(entries.isNotEmpty()) { "Mbola tsy misy kojakoja voafidy." }
             val cleanNote = note.trim().take(200)
             val movType = if (mode == CounterMode.SALE) MovementType.SALE else MovementType.RESTOCK
             val now = System.currentTimeMillis()
-            var processed = 0
+            val receiptItems = mutableListOf<ReceiptLineItem>()
+            val receiptId = UUID.randomUUID().toString()
 
             db.withTransaction {
                 for (entry in entries) {
@@ -226,10 +236,52 @@ class InventoryRepository(
                             createdAt = now,
                         )
                     )
-                    processed++
+                    receiptItems.add(
+                        ReceiptLineItem(
+                            name = entry.part.name,
+                            quantity = entry.quantity,
+                            unitPrice = unitPrice,
+                        )
+                    )
                 }
             }
-            Result.success(processed)
+            require(receiptItems.isNotEmpty()) { "Tsy misy kojakoja mihoatra ny 0 ao anaty harona." }
+            Result.success(
+                SaleReceipt(
+                    receiptId = receiptId,
+                    createdAtMillis = now,
+                    items = receiptItems,
+                    note = cleanNote,
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun voidMovementWithin24h(movementId: String): Result<SparePart?> {
+        return try {
+            val existing = movementDao.getMovementById(movementId)
+                ?: error("Tsy hita io hetsika io.")
+            val ageMillis = System.currentTimeMillis() - existing.createdAt
+            require(ageMillis <= TWENTY_FOUR_HOURS_MILLIS) {
+                "Tsy azo fafana intsony: nihoatra ny 24 ora ity varotra ity."
+            }
+
+            var updatedPart: SparePart? = null
+            val now = System.currentTimeMillis()
+            db.withTransaction {
+                val part = partDao.getPartById(existing.partId)
+                if (part != null) {
+                    val restoredQty = (part.quantity - existing.quantityDelta).coerceIn(-100000L, 10000000L)
+                    partDao.incrementStock(part.id, -existing.quantityDelta, now)
+                    updatedPart = part.copy(quantity = restoredQty, updatedAt = now).toModel()
+                }
+                movementDao.deleteMovementById(movementId)
+            }
+            Result.success(updatedPart)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -287,6 +339,152 @@ class InventoryRepository(
     suspend fun deleteExpense(expenseId: String): Result<Unit> {
         return try {
             expenseDao.deleteExpenseById(expenseId)
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun mergeCloudSnapshot(snapshot: CloudSnapshotData): Result<Unit> {
+        return try {
+            db.withTransaction {
+                val localPartsById = partDao.getAllPartsOnce().associateBy { it.id }
+                val partsToUpsert = mutableListOf<SparePartEntity>()
+                for (cloudPart in snapshot.parts) {
+                    val local = localPartsById[cloudPart.id]
+                    if (local == null || cloudPart.updatedAt > local.updatedAt) {
+                        partsToUpsert.add(
+                            SparePartEntity(
+                                id = cloudPart.id,
+                                refCode = cloudPart.refCode,
+                                name = cloudPart.name,
+                                category = cloudPart.category,
+                                quantity = cloudPart.quantity,
+                                purchasePrice = cloudPart.purchasePrice,
+                                sellingPrice = cloudPart.sellingPrice,
+                                lowStockThreshold = cloudPart.lowStockThreshold,
+                                createdAt = cloudPart.createdAt,
+                                updatedAt = cloudPart.updatedAt,
+                            )
+                        )
+                    }
+                }
+                if (partsToUpsert.isNotEmpty()) {
+                    partDao.insertAllParts(partsToUpsert)
+                    prefs.edit().putBoolean(KEY_CATALOG_SEEDED, true).apply()
+                }
+
+                if (snapshot.movements.isNotEmpty()) {
+                    val localMovIds = movementDao.getAllMovementsOnce().map { it.id }.toSet()
+                    val newMovs = snapshot.movements.filter { it.id !in localMovIds }.map { m ->
+                        StockMovementEntity(
+                            id = m.id,
+                            partId = m.partId,
+                            partName = m.partName,
+                            type = m.type,
+                            quantityDelta = m.quantityDelta,
+                            unitPrice = m.unitPrice,
+                            totalAmount = m.totalAmount,
+                            note = m.note,
+                            createdAt = m.createdAt,
+                        )
+                    }
+                    if (newMovs.isNotEmpty()) movementDao.insertAllMovements(newMovs)
+                }
+
+                if (snapshot.expenses.isNotEmpty()) {
+                    val expEntities = snapshot.expenses.map { e ->
+                        ExpenseEntity(
+                            id = e.id,
+                            title = e.title,
+                            category = e.category,
+                            amount = e.amount,
+                            note = e.note,
+                            createdAt = e.createdAt,
+                        )
+                    }
+                    expenseDao.insertAllExpenses(expEntities)
+                }
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun restoreFromBackup(bundle: FullBackupBundle, replaceAll: Boolean): Result<Unit> {
+        return try {
+            db.withTransaction {
+                if (replaceAll) {
+                    partDao.clearAllParts()
+                    movementDao.clearAllMovements()
+                    expenseDao.clearAllExpenses()
+                }
+                if (bundle.parts.isNotEmpty()) {
+                    partDao.insertAllParts(bundle.parts.map { p ->
+                        SparePartEntity(
+                            id = p.id,
+                            refCode = p.refCode,
+                            name = p.name,
+                            category = p.category,
+                            quantity = p.quantity,
+                            purchasePrice = p.purchasePrice,
+                            sellingPrice = p.sellingPrice,
+                            lowStockThreshold = p.lowStockThreshold,
+                            createdAt = p.createdAt,
+                            updatedAt = p.updatedAt,
+                        )
+                    })
+                    prefs.edit().putBoolean(KEY_CATALOG_SEEDED, true).apply()
+                }
+                if (bundle.movements.isNotEmpty()) {
+                    movementDao.insertAllMovements(bundle.movements.map { m ->
+                        StockMovementEntity(
+                            id = m.id,
+                            partId = m.partId,
+                            partName = m.partName,
+                            type = m.type,
+                            quantityDelta = m.quantityDelta,
+                            unitPrice = m.unitPrice,
+                            totalAmount = m.totalAmount,
+                            note = m.note,
+                            createdAt = m.createdAt,
+                        )
+                    })
+                }
+                if (bundle.expenses.isNotEmpty()) {
+                    expenseDao.insertAllExpenses(bundle.expenses.map { e ->
+                        ExpenseEntity(
+                            id = e.id,
+                            title = e.title,
+                            category = e.category,
+                            amount = e.amount,
+                            note = e.note,
+                            createdAt = e.createdAt,
+                        )
+                    })
+                }
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun clearAllLocalData(): Result<Unit> {
+        return try {
+            db.withTransaction {
+                partDao.clearAllParts()
+                movementDao.clearAllMovements()
+                expenseDao.clearAllExpenses()
+            }
+            prefs.edit().putBoolean(KEY_CATALOG_SEEDED, false).apply()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -372,7 +570,8 @@ class InventoryRepository(
         }
     }
 
-    private companion object {
-        const val KEY_CATALOG_SEEDED = "catalog_seeded_v1"
+    companion object {
+        const val TWENTY_FOUR_HOURS_MILLIS = 24L * 60L * 60L * 1000L
+        private const val KEY_CATALOG_SEEDED = "catalog_seeded_v1"
     }
 }

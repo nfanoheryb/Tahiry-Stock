@@ -20,16 +20,21 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.FileUpload
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.QrCode2
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Storage
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -43,6 +48,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.InitialCatalog
+import com.example.data.InventoryRepository
+import com.example.data.ReceiptLineItem
+import com.example.data.SaleReceipt
 import com.example.model.MovementType
 import com.example.model.SparePart
 import com.example.model.StockMovement
@@ -60,11 +68,15 @@ fun LedgerScreen(
     onImportCsv: (String, onComplete: () -> Unit) -> Unit,
     onShowFullQr: () -> Unit,
     onOpenLinkImport: () -> Unit,
+    onVoidMovement: (StockMovement) -> Unit,
+    onReprintReceipt: (SaleReceipt) -> Unit,
+    onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
     val workshop = LocalWorkshopColors.current
     var showImportDialog by remember { mutableStateOf(false) }
+    var movementToVoid by remember { mutableStateOf<StockMovement?>(null) }
 
     val movements = (movementsState as? UiState.Success)?.data ?: emptyList()
     val parts = (partsState as? UiState.Success)?.data ?: emptyList()
@@ -86,10 +98,26 @@ fun LedgerScreen(
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             item {
-                Text(
-                    text = stringResource(R.string.ledger_title),
-                    style = MaterialTheme.typography.headlineMedium,
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = stringResource(R.string.ledger_title),
+                        style = MaterialTheme.typography.headlineMedium,
+                        modifier = Modifier.weight(1f),
+                    )
+                    IconButton(
+                        onClick = onOpenSettings,
+                        modifier = Modifier.testTag("ledger_settings_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Settings,
+                            contentDescription = "Paramètres",
+                        )
+                    }
+                }
             }
 
             item {
@@ -323,7 +351,29 @@ fun LedgerScreen(
                         }
                     } else {
                         items(movements, key = { it.id }) { mov ->
-                            MovementRowCard(mov)
+                            val canVoid = (System.currentTimeMillis() - mov.createdAt) <= InventoryRepository.TWENTY_FOUR_HOURS_MILLIS
+                            MovementRowCard(
+                                movement = mov,
+                                canVoidWithin24h = canVoid,
+                                onVoidMovement = { movementToVoid = mov },
+                                onReprintReceipt = {
+                                    val qty = kotlin.math.abs(mov.quantityDelta).coerceAtLeast(1L)
+                                    onReprintReceipt(
+                                        SaleReceipt(
+                                            receiptId = mov.id,
+                                            createdAtMillis = mov.createdAt,
+                                            items = listOf(
+                                                ReceiptLineItem(
+                                                    name = mov.partName,
+                                                    quantity = qty,
+                                                    unitPrice = mov.unitPrice,
+                                                )
+                                            ),
+                                            note = mov.note,
+                                        )
+                                    )
+                                },
+                            )
                         }
                     }
                 }
@@ -338,6 +388,35 @@ fun LedgerScreen(
             onImport = { csv ->
                 onImportCsv(csv) {
                     showImportDialog = false
+                }
+            },
+        )
+    }
+
+    movementToVoid?.let { mov ->
+        AlertDialog(
+            onDismissRequest = { movementToVoid = null },
+            title = { Text("Hamafa ity hetsika ity?") },
+            text = {
+                Text("Ho voafafa ny \"${mov.partName}\" (${mov.movementType.label}) ary haverina ho azy ny stock tao an-tahiry.")
+            },
+            confirmButton = {
+                Button(
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = workshop.danger,
+                        contentColor = MaterialTheme.colorScheme.onError,
+                    ),
+                    onClick = {
+                        onVoidMovement(mov)
+                        movementToVoid = null
+                    },
+                ) {
+                    Text("Hamafa & Avereno Stock")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { movementToVoid = null }) {
+                    Text("Aoka ihany")
                 }
             },
         )

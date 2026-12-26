@@ -125,11 +125,23 @@ interface StockMovementDao {
     @Query("SELECT * FROM movements ORDER BY createdAt DESC LIMIT 300")
     fun observeRecentMovements(): Flow<List<StockMovementEntity>>
 
+    @Query("SELECT * FROM movements ORDER BY createdAt DESC")
+    suspend fun getAllMovementsOnce(): List<StockMovementEntity>
+
+    @Query("SELECT * FROM movements WHERE id = :id LIMIT 1")
+    suspend fun getMovementById(id: String): StockMovementEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertMovement(movement: StockMovementEntity)
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertAllMovements(movements: List<StockMovementEntity>)
+
+    @Query("DELETE FROM movements WHERE id = :id")
+    suspend fun deleteMovementById(id: String)
+
+    @Query("DELETE FROM movements")
+    suspend fun clearAllMovements()
 }
 
 @Dao
@@ -148,6 +160,9 @@ interface ExpenseDao {
 
     @Query("DELETE FROM expenses WHERE id = :id")
     suspend fun deleteExpenseById(id: String)
+
+    @Query("DELETE FROM expenses")
+    suspend fun clearAllExpenses()
 }
 
 @Database(

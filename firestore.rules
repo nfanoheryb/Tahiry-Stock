@@ -34,11 +34,29 @@ service cloud.firestore {
              data.shopName is string &&
              data.shopName.size() >= 1 &&
              data.shopName.size() <= 80 &&
+             (!('phone' in data) || (data.phone is string && data.phone.size() <= 40)) &&
+             (!('address' in data) || (data.address is string && data.address.size() <= 160)) &&
              data.catalogSeeded is bool &&
+             (!('licenseCode' in data) || (data.licenseCode is string && data.licenseCode.size() <= 80)) &&
+             (!('licensePlan' in data) || (data.licensePlan is string && data.licensePlan in ['TRIAL', 'DAYS_30', 'DAYS_90', 'YEAR_1', 'LIFETIME'])) &&
+             (!('licenseExpiryMillis' in data) || (data.licenseExpiryMillis is int && data.licenseExpiryMillis >= 0)) &&
              data.createdAt is timestamp &&
              data.createdAt <= request.time &&
              data.updatedAt is timestamp &&
              data.updatedAt <= request.time;
+    }
+
+    function isValidDeviceSession(data, userId) {
+      return data.userId is string &&
+             data.userId == userId &&
+             data.deviceName is string &&
+             data.deviceName.size() >= 1 &&
+             data.deviceName.size() <= 100 &&
+             data.active is bool &&
+             data.loginAt is timestamp &&
+             data.loginAt <= request.time &&
+             data.lastSeenAt is timestamp &&
+             data.lastSeenAt <= request.time;
     }
 
     function isValidSparePart(data, userId) {
@@ -94,6 +112,26 @@ service cloud.firestore {
              data.createdAt <= request.time;
     }
 
+    function isValidExpense(data, userId) {
+      return data.userId is string &&
+             data.userId == userId &&
+             data.title is string &&
+             data.title.size() >= 1 &&
+             data.title.size() <= 120 &&
+             data.category is string &&
+             data.category.size() >= 1 &&
+             data.category.size() <= 50 &&
+             data.amount is int &&
+             data.amount >= 0 &&
+             data.amount <= 1000000000 &&
+             data.note is string &&
+             data.note.size() <= 200 &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
+    }
+
     match /users/{userId} {
       allow get: if isOwner(userId) && isValidId(userId);
       allow list: if isOwner(userId);
@@ -101,7 +139,7 @@ service cloud.firestore {
       allow create: if isOwner(userId) &&
                        isValidId(userId) &&
                        incoming().keys().hasAll(['userId', 'displayName', 'shopName', 'catalogSeeded', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['userId', 'displayName', 'shopName', 'catalogSeeded', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'shopName', 'phone', 'address', 'catalogSeeded', 'licenseCode', 'licensePlan', 'licenseExpiryMillis', 'createdAt', 'updatedAt']) &&
                        isValidShopProfile(incoming(), userId);
 
       allow update: if isOwner(userId) &&
@@ -109,9 +147,28 @@ service cloud.firestore {
                        isValidShopProfile(incoming(), userId) &&
                        incoming().userId == existing().userId &&
                        incoming().createdAt == existing().createdAt &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'shopName', 'catalogSeeded', 'updatedAt']);
+                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'shopName', 'phone', 'address', 'catalogSeeded', 'licenseCode', 'licensePlan', 'licenseExpiryMillis', 'updatedAt']);
 
       allow delete: if isOwner(userId) && isValidId(userId);
+
+      match /devices/{deviceId} {
+        allow get: if isOwner(userId) && isValidId(deviceId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(deviceId) &&
+                         incoming().keys().hasAll(['userId', 'deviceName', 'active', 'loginAt', 'lastSeenAt']) &&
+                         incoming().keys().hasOnly(['userId', 'deviceName', 'active', 'loginAt', 'lastSeenAt']) &&
+                         isValidDeviceSession(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(deviceId) &&
+                         isValidDeviceSession(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['deviceName', 'active', 'loginAt', 'lastSeenAt']);
+
+        allow delete: if isOwner(userId) && isValidId(deviceId);
+      }
 
       match /parts/{partId} {
         allow get: if isOwner(userId) && isValidId(partId);
@@ -128,9 +185,7 @@ service cloud.firestore {
                          isValidSparePart(incoming(), userId) &&
                          incoming().userId == existing().userId &&
                          incoming().createdAt == existing().createdAt && (
-                           // Action: Stock increment/decrement (Quick Sale / Restock)
                            incoming().diff(existing()).affectedKeys().hasOnly(['quantity', 'updatedAt']) ||
-                           // Action: Full part details edit
                            incoming().diff(existing()).affectedKeys().hasOnly(['refCode', 'name', 'category', 'quantity', 'purchasePrice', 'sellingPrice', 'lowStockThreshold', 'updatedAt'])
                          );
 
@@ -150,6 +205,26 @@ service cloud.firestore {
         allow update: if false;
 
         allow delete: if isOwner(userId) && isValidId(movementId);
+      }
+
+      match /expenses/{expenseId} {
+        allow get: if isOwner(userId) && isValidId(expenseId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(expenseId) &&
+                         incoming().keys().hasAll(['userId', 'title', 'category', 'amount', 'note', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'title', 'category', 'amount', 'note', 'createdAt', 'updatedAt']) &&
+                         isValidExpense(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(expenseId) &&
+                         isValidExpense(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['title', 'category', 'amount', 'note', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(expenseId);
       }
     }
   }
