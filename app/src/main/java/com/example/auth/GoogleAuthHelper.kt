@@ -16,9 +16,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CloudSync
 import androidx.compose.material.icons.outlined.Devices
@@ -100,7 +103,7 @@ fun attemptAutoSignIn(
     onUnauthenticated: () -> Unit,
     scope: CoroutineScope,
 ) {
-    if (Firebase.auth.currentUser != null) {
+    if (runCatching { Firebase.auth.currentUser }.getOrNull() != null) {
         onAuthSuccess()
         return
     }
@@ -174,12 +177,26 @@ fun onGoogleSignInClicked(
             }
         } catch (e: GetCredentialCancellationException) {
             Log.w("Auth", "Google Sign-In cancelled or dismissed: ${e.message}", e)
-            onAuthCancelled()
+            val detail = e.errorMessage?.toString()?.trim().orEmpty()
+            if (detail.isNotBlank()) {
+                onAuthError("Nikatona ny Google Sign-In: $detail")
+            } else {
+                onAuthCancelled()
+                onAuthError("Nikatona ny Google Sign-In. Hamarino ny kaonty Gmail ao amin'ny Paramètres finday, na tsindrio 'Hanohy Offline'.")
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             Log.e("Auth", "Google Sign-In failed", e)
-            onAuthError(e.localizedMessage ?: "Tsy nahomby ny fidirana Gmail.")
+            val friendly = when {
+                e.message?.contains("DEVELOPER_ERROR", ignoreCase = true) == true ||
+                    e.message?.contains("10:", ignoreCase = true) == true ->
+                    "Diso ny fanamarinana SHA-1 amin'ny Google Sign-In (ampiasao ny APK avy amin'ny debug.keystore marina)."
+                e.message?.contains("NoCredential", ignoreCase = true) == true ->
+                    "Tsy hita ny kaonty Gmail ao amin'ity finday ity. Ampidiro Gmail ao amin'ny Paramètres finday."
+                else -> e.localizedMessage ?: e.javaClass.simpleName
+            }
+            onAuthError("Tsy nahomby ny Gmail: $friendly")
         }
     }
 }
@@ -202,7 +219,7 @@ fun signOut(
             } catch (e: Exception) {
                 Log.w("Auth", "Failed to clear credential state: ${e.message}")
             } finally {
-                Firebase.auth.signOut()
+                runCatching { Firebase.auth.signOut() }
                 onSignOutComplete()
             }
         }
@@ -214,6 +231,7 @@ fun AuthScreen(
     revokedMessage: String?,
     onDismissRevokedMessage: () -> Unit,
     onAuthSuccess: () -> Unit,
+    onContinueOffline: () -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -245,6 +263,8 @@ fun AuthScreen(
                     colors = listOf(workshop.heroStart, workshop.heroEnd, MaterialTheme.colorScheme.background)
                 )
             )
+            .safeDrawingPadding()
+            .verticalScroll(rememberScrollState())
             .padding(24.dp),
         contentAlignment = Alignment.Center,
     ) {
@@ -386,6 +406,21 @@ fun AuthScreen(
                                 style = MaterialTheme.typography.titleMedium,
                             )
                         }
+                    }
+
+                    androidx.compose.material3.OutlinedButton(
+                        enabled = !isLoading,
+                        onClick = onContinueOffline,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("continue_offline_button"),
+                    ) {
+                        Text(
+                            text = "Hanohy Offline (an-finday aloha)",
+                            style = MaterialTheme.typography.labelLarge,
+                        )
                     }
                 }
             }

@@ -78,11 +78,13 @@ data class CategorySummary(
 class InventoryViewModel(
     private val repository: InventoryRepository,
     private val settingsManager: ShopSettingsManager,
-    private val cloudSyncManager: CloudSyncManager,
-    val currentUserId: String,
+    private val cloudSyncManager: CloudSyncManager?,
+    val currentUserId: String?,
     val displayName: String,
     val userEmail: String,
 ) : ViewModel() {
+
+    val isCloudSignedIn: Boolean get() = cloudSyncManager != null && !currentUserId.isNullOrBlank()
 
     val shopSettings: StateFlow<ShopSettings> = settingsManager.settings
 
@@ -113,7 +115,7 @@ class InventoryViewModel(
     private val _isSyncing = MutableStateFlow(false)
     val isSyncing: StateFlow<Boolean> = _isSyncing.asStateFlow()
 
-    private val _isOnline = MutableStateFlow(cloudSyncManager.isOnline())
+    private val _isOnline = MutableStateFlow(cloudSyncManager?.isOnline() == true)
     val isOnline: StateFlow<Boolean> = _isOnline.asStateFlow()
 
     private val _lastReceipt = MutableStateFlow<SaleReceipt?>(null)
@@ -128,24 +130,32 @@ class InventoryViewModel(
     private val _sessionRegistered = MutableStateFlow(false)
     private var initialLoadDone = false
 
-    val isDeviceRevoked: StateFlow<Boolean> = combine(
-        _sessionRegistered,
-        cloudSyncManager.observeCurrentDeviceRevoked(currentUserId),
-    ) { registered, revoked ->
-        registered && revoked
-    }.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
-        initialValue = false,
-    )
-
-    val activeDevices: StateFlow<List<DeviceSessionInfo>> = cloudSyncManager
-        .observeActiveDevices(currentUserId)
-        .stateIn(
+    val isDeviceRevoked: StateFlow<Boolean> = if (cloudSyncManager != null && !currentUserId.isNullOrBlank()) {
+        combine(
+            _sessionRegistered,
+            cloudSyncManager.observeCurrentDeviceRevoked(currentUserId),
+        ) { registered, revoked ->
+            registered && revoked
+        }.stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
-            initialValue = emptyList(),
+            initialValue = false,
         )
+    } else {
+        MutableStateFlow(false).asStateFlow()
+    }
+
+    val activeDevices: StateFlow<List<DeviceSessionInfo>> = if (cloudSyncManager != null && !currentUserId.isNullOrBlank()) {
+        cloudSyncManager
+            .observeActiveDevices(currentUserId)
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+                initialValue = emptyList(),
+            )
+    } else {
+        MutableStateFlow(emptyList<DeviceSessionInfo>()).asStateFlow()
+    }
 
     val partsState: StateFlow<UiState<List<SparePart>>> = repository.observeParts()
         .map<List<SparePart>, UiState<List<SparePart>>> { UiState.Success(it) }
@@ -308,15 +318,17 @@ class InventoryViewModel(
             try {
                 // 1. Seed offline Room database only if both local and cloud are empty
                 val localParts = repository.getAllPartsOnce()
-                if (cloudSyncManager.isOnline()) {
-                    cloudSyncManager.registerDeviceAndEnforceLimit(currentUserId)
+                val sync = cloudSyncManager
+                val uid = currentUserId
+                if (sync != null && !uid.isNullOrBlank() && sync.isOnline()) {
+                    sync.registerDeviceAndEnforceLimit(uid)
                         .onSuccess { evicted ->
                             _sessionRegistered.value = true
                             if (evicted > 0) {
                                 _snackbarMessages.tryEmit("Nakatona ny finday taloha ($evicted) satria tafiditra mihoatra ny 3.")
                             }
                         }
-                    val cloudPull = cloudSyncManager.pullAllFromCloud()
+                    val cloudPull = sync.pullAllFromCloud()
                     val cloudData = cloudPull.getOrNull()
                     if (cloudData != null && (cloudData.parts.isNotEmpty() || cloudData.movements.isNotEmpty() || cloudData.expenses.isNotEmpty())) {
                         repository.mergeCloudSnapshot(cloudData)
@@ -343,59 +355,71 @@ class InventoryViewModel(
             }
         }
 
-        // Observe connectivity for auto-sync whenever data comes back online
-        viewModelScope.launch {
-            try {
-                cloudSyncManager.observeNetworkAvailable().collect { available ->
-                    val wasOffline = !_isOnline.value
-                    _isOnline.value = available
-                    if (available && wasOffline && initialLoadDone) {
-                        if (!_sessionRegistered.value) {
-                            cloudSyncManager.registerDeviceAndEnforceLimit(currentUserId)
-                                .onSuccess { _sessionRegistered.value = true }
+        // Observe connectivity for auto-sync whenever data comes back online (only when signed in)
+        val sync = cloudSyncManager
+        val uid = currentUserId
+        if (sync != null && !uid.isNullOrBlank()) {
+            viewModelScope.launch {
+                try {
+                    sync.observeNetworkAvailable().collect { available ->
+                        val wasOffline = !_isOnline.value
+                        _isOnline.value = available
+                        if (available && wasOffline && initialLoadDone) {
+                            if (!_sessionRegistered.value) {
+                                sync.registerDeviceAndEnforceLimit(uid)
+                                    .onSuccess { _sessionRegistered.value = true }
+                            }
+                            pushToCloudQuietly()
                         }
-                        pushToCloudQuietly()
                     }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w(TAG, "Network observer error", e)
                 }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Log.w(TAG, "Network observer error", e)
             }
         }
     }
 
     suspend fun prepareSignOutCleanup() {
-        if (cloudSyncManager.isOnline()) {
-            cloudSyncManager.deactivateCurrentDevice(currentUserId)
+        val sync = cloudSyncManager ?: return
+        val uid = currentUserId ?: return
+        if (sync.isOnline()) {
+            sync.deactivateCurrentDevice(uid)
         }
     }
 
     private fun pushToCloudQuietly() {
-        if (!cloudSyncManager.isOnline() || _isSyncing.value) return
+        val sync = cloudSyncManager ?: return
+        if (!sync.isOnline() || _isSyncing.value) return
         viewModelScope.launch {
             _isSyncing.value = true
             val parts = repository.getAllPartsOnce()
             val movements = repository.getAllMovementsOnce()
             val expenses = repository.getAllExpensesOnce()
-            cloudSyncManager.pushAllToCloud(parts, movements, expenses, displayName)
+            sync.pushAllToCloud(parts, movements, expenses, displayName)
             _isSyncing.value = false
         }
     }
 
     fun syncNow() {
-        if (!cloudSyncManager.isOnline()) {
+        val sync = cloudSyncManager
+        if (sync == null) {
+            _snackbarMessages.tryEmit("Offline aloha. Midira amin'ny Gmail ao amin'ny Paramètres raha hanao sync.")
+            return
+        }
+        if (!sync.isOnline()) {
             _snackbarMessages.tryEmit("Tsy misy aterineto (Offline) izao. Voatahiry ao anaty finday ny data.")
             return
         }
         viewModelScope.launch {
             _isSyncing.value = true
-            val pull = cloudSyncManager.pullAllFromCloud()
+            val pull = sync.pullAllFromCloud()
             pull.getOrNull()?.let { repository.mergeCloudSnapshot(it) }
             val parts = repository.getAllPartsOnce()
             val movements = repository.getAllMovementsOnce()
             val expenses = repository.getAllExpensesOnce()
-            cloudSyncManager.pushAllToCloud(parts, movements, expenses, displayName)
+            sync.pushAllToCloud(parts, movements, expenses, displayName)
                 .onSuccess {
                     _snackbarMessages.tryEmit("Voatahiry sy nifanaraka tamin'ny kaonty Gmail ny tahiry!")
                 }
@@ -506,8 +530,9 @@ class InventoryViewModel(
             repository.voidMovementWithin24h(movement.id)
                 .onSuccess { restoredPart ->
                     _snackbarMessages.tryEmit("Voafafa ny varotra: naverina ny stock ${movement.partName}.")
-                    if (cloudSyncManager.isOnline()) {
-                        cloudSyncManager.deleteMovementInCloud(movement.id, restoredPart)
+                    val sync = cloudSyncManager
+                    if (sync != null && sync.isOnline()) {
+                        sync.deleteMovementInCloud(movement.id, restoredPart)
                     }
                 }
                 .onFailure { err ->
@@ -565,8 +590,9 @@ class InventoryViewModel(
             repository.deletePart(part.id)
                 .onSuccess {
                     _counterCart.update { it - part.id }
-                    if (cloudSyncManager.isOnline()) {
-                        cloudSyncManager.deletePartInCloud(part.id)
+                    val sync = cloudSyncManager
+                    if (sync != null && sync.isOnline()) {
+                        sync.deletePartInCloud(part.id)
                     }
                     _snackbarMessages.tryEmit("Voafafa ny ${part.name}.")
                     onComplete()
@@ -607,8 +633,9 @@ class InventoryViewModel(
         viewModelScope.launch {
             repository.deleteExpense(expense.id)
                 .onSuccess {
-                    if (cloudSyncManager.isOnline()) {
-                        cloudSyncManager.deleteExpenseInCloud(expense.id)
+                    val sync = cloudSyncManager
+                    if (sync != null && sync.isOnline()) {
+                        sync.deleteExpenseInCloud(expense.id)
                     }
                     _snackbarMessages.tryEmit("Voafafa ny fandaniana: ${expense.title}.")
                     onComplete()
@@ -620,19 +647,21 @@ class InventoryViewModel(
     }
 
     fun syncQuietlyOnResume() {
-        if (!initialLoadDone || !cloudSyncManager.isOnline() || _isSyncing.value) return
+        val sync = cloudSyncManager ?: return
+        val uid = currentUserId ?: return
+        if (!initialLoadDone || !sync.isOnline() || _isSyncing.value) return
         viewModelScope.launch {
             _isSyncing.value = true
             try {
                 if (!_sessionRegistered.value) {
-                    cloudSyncManager.registerDeviceAndEnforceLimit(currentUserId)
+                    sync.registerDeviceAndEnforceLimit(uid)
                         .onSuccess { _sessionRegistered.value = true }
                 }
-                cloudSyncManager.pullAllFromCloud().getOrNull()?.let { repository.mergeCloudSnapshot(it) }
+                sync.pullAllFromCloud().getOrNull()?.let { repository.mergeCloudSnapshot(it) }
                 val parts = repository.getAllPartsOnce()
                 val movements = repository.getAllMovementsOnce()
                 val expenses = repository.getAllExpensesOnce()
-                cloudSyncManager.pushAllToCloud(parts, movements, expenses, displayName)
+                sync.pushAllToCloud(parts, movements, expenses, displayName)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -646,8 +675,9 @@ class InventoryViewModel(
     fun saveShopSettings(shopName: String, phone: String, address: String) {
         settingsManager.updateShopInfo(shopName, phone, address)
         _snackbarMessages.tryEmit("Voatahiry ny mombamomba ny fivarotana.")
-        if (cloudSyncManager.isOnline()) {
-            viewModelScope.launch { cloudSyncManager.syncShopProfile(displayName) }
+        val sync = cloudSyncManager
+        if (sync != null && sync.isOnline()) {
+            viewModelScope.launch { sync.syncShopProfile(displayName) }
         }
     }
 
@@ -661,8 +691,9 @@ class InventoryViewModel(
         val res = LicenseManager.validateCode(rawCode, currentCode)
         return res.map { validated ->
             settingsManager.updateLicense(validated.code, validated.plan, validated.expiryMillis)
-            if (cloudSyncManager.isOnline()) {
-                viewModelScope.launch { cloudSyncManager.syncShopProfile(displayName) }
+            val sync = cloudSyncManager
+            if (sync != null && sync.isOnline()) {
+                viewModelScope.launch { sync.syncShopProfile(displayName) }
             }
             "Lisansa voamarina: ${validated.plan.labelMg}"
         }.onSuccess { msg ->
@@ -707,8 +738,11 @@ class InventoryViewModel(
     fun deleteGmailCloudData(alsoClearLocal: Boolean) {
         viewModelScope.launch {
             _isBusy.value = true
-            if (cloudSyncManager.isOnline()) {
-                cloudSyncManager.deleteAllCloudData()
+            val sync = cloudSyncManager
+            if (sync == null) {
+                _snackbarMessages.tryEmit("Mila miditra Gmail aloha vao afaka mamafa ny tahiry Gmail.")
+            } else if (sync.isOnline()) {
+                sync.deleteAllCloudData()
                     .onSuccess { count ->
                         if (alsoClearLocal) repository.clearAllLocalData()
                         _snackbarMessages.tryEmit("Voafafa ny tahiry tao anaty Gmail ($count).")

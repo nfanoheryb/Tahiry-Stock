@@ -106,6 +106,8 @@ fun SettingsScreen(
     onRestoreBackupJson: (json: String, replaceAll: Boolean) -> Unit,
     onDeleteCloudData: (alsoClearLocal: Boolean) -> Unit,
     onSignOut: () -> Unit,
+    isSignedIn: Boolean = true,
+    onSignInClick: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     BackHandler(onBack = onBack)
@@ -343,36 +345,50 @@ fun SettingsScreen(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            Button(
-                                enabled = !isSyncing,
-                                onClick = onSyncNow,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(48.dp)
-                                    .testTag("settings_sync_now_button"),
-                            ) {
-                                if (isSyncing) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(18.dp),
-                                        strokeWidth = 2.dp,
-                                        color = MaterialTheme.colorScheme.onPrimary,
-                                    )
-                                } else {
+                            if (isSignedIn) {
+                                Button(
+                                    enabled = !isSyncing,
+                                    onClick = onSyncNow,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("settings_sync_now_button"),
+                                ) {
+                                    if (isSyncing) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(18.dp),
+                                            strokeWidth = 2.dp,
+                                            color = MaterialTheme.colorScheme.onPrimary,
+                                        )
+                                    } else {
+                                        Icon(Icons.Outlined.CloudSync, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("Sync Gmail", maxLines = 1)
+                                    }
+                                }
+                                OutlinedButton(
+                                    onClick = onSignOut,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("settings_sign_out_button"),
+                                ) {
+                                    Icon(Icons.AutoMirrored.Outlined.Logout, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Hivoaka", maxLines = 1)
+                                }
+                            } else {
+                                Button(
+                                    onClick = onSignInClick,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .testTag("settings_sign_in_button"),
+                                ) {
                                     Icon(Icons.Outlined.CloudSync, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(Modifier.width(6.dp))
-                                    Text("Sync Gmail", maxLines = 1)
+                                    Text("Miditra amin'ny Gmail (Google)", maxLines = 1)
                                 }
-                            }
-                            OutlinedButton(
-                                onClick = onSignOut,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(48.dp)
-                                    .testTag("settings_sign_out_button"),
-                            ) {
-                                Icon(Icons.AutoMirrored.Outlined.Logout, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Hivoaka", maxLines = 1)
                             }
                         }
                     }
@@ -772,12 +788,16 @@ fun SettingsScreen(
                             )
                         }
                         Text(
-                            text = "Mamafa ny tahiry rehetra voatahiry ao anaty kaonty Gmail (kojakoja, varotra, fandaniana).",
+                            text = if (isSignedIn) {
+                                "Mamafa ny tahiry rehetra voatahiry ao anaty kaonty Gmail (kojakoja, varotra, fandaniana)."
+                            } else {
+                                "Mila miditra Gmail aloha vao afaka mamafa ny tahiry anaty Gmail."
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         Button(
-                            enabled = !isBusy,
+                            enabled = !isBusy && isSignedIn,
                             onClick = {
                                 alsoClearLocalOnDelete = false
                                 showDeleteCloudDialog = true

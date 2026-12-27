@@ -146,24 +146,38 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             TahiryStockTheme {
-                val user by remember { Firebase.auth.authStateFlow() }
-                    .collectAsStateWithLifecycle(initialValue = Firebase.auth.currentUser)
+                val authInstance = remember { runCatching { Firebase.auth }.getOrNull() }
+                val userFlow = remember(authInstance) {
+                    authInstance?.authStateFlow() ?: MutableStateFlow(null)
+                }
+                val user by userFlow.collectAsStateWithLifecycle(initialValue = authInstance?.currentUser)
                 var revokedMessage by remember { mutableStateOf<String?>(null) }
+                var continueOffline by remember { mutableStateOf(false) }
 
                 val currentUser = user
-                if (currentUser == null) {
+                if (currentUser == null && !continueOffline) {
                     AuthScreen(
                         revokedMessage = revokedMessage,
                         onDismissRevokedMessage = { revokedMessage = null },
-                        onAuthSuccess = { revokedMessage = null },
+                        onAuthSuccess = {
+                            revokedMessage = null
+                            continueOffline = false
+                        },
+                        onContinueOffline = {
+                            revokedMessage = null
+                            continueOffline = true
+                        },
                     )
                 } else {
-                    key(currentUser.uid) {
+                    val shellKey = currentUser?.uid ?: "offline_local"
+                    key(shellKey) {
                         AuthenticatedTahiryShell(
                             user = currentUser,
                             incomingShareLinkFlow = incomingShareLink,
                             onConsumeIncomingLink = { incomingShareLink.value = null },
+                            onRequestSignIn = { continueOffline = false },
                             onDeviceRevoked = {
+                                continueOffline = false
                                 revokedMessage = "Nikatona ity finday ity satria nisy finday faha-4 niditra taminao Gmail."
                             },
                         )
@@ -191,9 +205,10 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun AuthenticatedTahiryShell(
-    user: FirebaseUser,
+    user: FirebaseUser?,
     incomingShareLinkFlow: MutableStateFlow<String?>,
     onConsumeIncomingLink: () -> Unit,
+    onRequestSignIn: () -> Unit,
     onDeviceRevoked: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -203,21 +218,25 @@ private fun AuthenticatedTahiryShell(
     }
 
     val viewModel: InventoryViewModel = viewModel(
-        key = user.uid,
+        key = user?.uid ?: "offline_local",
         factory = viewModelFactory {
             initializer {
                 val app = checkNotNull(this[APPLICATION_KEY]) {
                     "APPLICATION_KEY missing from CreationExtras"
                 }
                 val settingsManager = ShopSettingsManager(app.applicationContext)
-                val cloudSyncManager = CloudSyncManager(app.applicationContext, settingsManager)
+                val cloudSyncManager = if (user != null) {
+                    runCatching { CloudSyncManager(app.applicationContext, settingsManager) }.getOrNull()
+                } else {
+                    null
+                }
                 InventoryViewModel(
                     repository = InventoryRepository(app.applicationContext),
                     settingsManager = settingsManager,
                     cloudSyncManager = cloudSyncManager,
-                    currentUserId = user.uid,
-                    displayName = user.displayName ?: "Mpivarotra",
-                    userEmail = user.email.orEmpty(),
+                    currentUserId = user?.uid,
+                    displayName = user?.displayName ?: "Mpivarotra (Offline)",
+                    userEmail = user?.email.orEmpty(),
                 )
             }
         }
@@ -228,7 +247,7 @@ private fun AuthenticatedTahiryShell(
     }
 
     val isDeviceRevoked by viewModel.isDeviceRevoked.collectAsStateWithLifecycle()
-    var revocationHandled by remember(user.uid) { mutableStateOf(false) }
+    var revocationHandled by remember(user?.uid) { mutableStateOf(false) }
     LaunchedEffect(isDeviceRevoked) {
         if (isDeviceRevoked && !revocationHandled) {
             revocationHandled = true
@@ -241,7 +260,7 @@ private fun AuthenticatedTahiryShell(
                     beforeSignOut = {},
                 )
             } else {
-                Firebase.auth.signOut()
+                runCatching { Firebase.auth.signOut() }
             }
         }
     }
@@ -478,6 +497,8 @@ private fun AuthenticatedTahiryShell(
                             onExportBackupJson = viewModel::exportFullBackupJson,
                             onRestoreBackupJson = viewModel::restoreFullBackupJson,
                             onDeleteCloudData = viewModel::deleteGmailCloudData,
+                            isSignedIn = viewModel.isCloudSignedIn,
+                            onSignInClick = onRequestSignIn,
                             onSignOut = {
                                 val cm = credentialManager
                                 if (cm != null) {
@@ -489,7 +510,7 @@ private fun AuthenticatedTahiryShell(
                                 } else {
                                     scope.launch {
                                         runCatching { viewModel.prepareSignOutCleanup() }
-                                        Firebase.auth.signOut()
+                                        runCatching { Firebase.auth.signOut() }
                                     }
                                 }
                             },
