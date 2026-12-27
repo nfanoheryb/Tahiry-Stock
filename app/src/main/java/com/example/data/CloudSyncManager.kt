@@ -77,8 +77,20 @@ class CloudSyncManager(
         val request = NetworkRequest.Builder()
             .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
             .build()
-        cm.registerNetworkCallback(request, callback)
-        awaitClose { cm.unregisterNetworkCallback(callback) }
+        val registered = try {
+            cm.registerNetworkCallback(request, callback)
+            true
+        } catch (_: Exception) {
+            false
+        }
+        awaitClose {
+            if (registered) {
+                try {
+                    cm.unregisterNetworkCallback(callback)
+                } catch (_: Exception) {
+                }
+            }
+        }
     }
 
     /**
@@ -151,14 +163,26 @@ class CloudSyncManager(
     }
 
     /**
-     * Emits true if THIS device session is deactivated (e.g. a 4th device logged in).
+     * Emits true only if THIS device session was confirmed active on the server during this
+     * login session and was later deactivated (e.g. a 4th device evicted it).
+     * This prevents stale active=false state from previous sign-outs from kicking the user out.
      */
     fun observeCurrentDeviceRevoked(uid: String): Flow<Boolean> = flow {
         val deviceId = settingsManager.settings.value.deviceId
         val docRef = db.collection("users").document(uid).collection("devices").document(deviceId)
+        var confirmedActive = false
         docRef.snapshots()
             .map { snapshot ->
-                snapshot.exists() && snapshot.getBoolean("active") == false
+                val active = snapshot.exists() && snapshot.getBoolean("active") == true
+                val isFromServer = !snapshot.metadata.isFromCache
+                if (active && isFromServer) {
+                    confirmedActive = true
+                    false
+                } else if (confirmedActive && isFromServer && snapshot.exists() && snapshot.getBoolean("active") == false) {
+                    true
+                } else {
+                    false
+                }
             }
             .catch { error ->
                 val firestoreError = generateSequence(error) { it.cause }
@@ -438,6 +462,34 @@ class CloudSyncManager(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.DELETE, "${userDoc.path}/movements/$movementId")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deletePartInCloud(partId: String): Result<Unit> {
+        val uid = try { requireUserId() } catch (e: Exception) { return Result.failure(e) }
+        val docRef = db.collection("users").document(uid).collection("parts").document(sanitizeDocId(partId))
+        return try {
+            docRef.delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteExpenseInCloud(expenseId: String): Result<Unit> {
+        val uid = try { requireUserId() } catch (e: Exception) { return Result.failure(e) }
+        val docRef = db.collection("users").document(uid).collection("expenses").document(sanitizeDocId(expenseId))
+        return try {
+            docRef.delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docRef.path)
             Result.failure(e)
         }
     }

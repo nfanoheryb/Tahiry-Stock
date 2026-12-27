@@ -125,13 +125,19 @@ class InventoryViewModel(
     private val _snackbarMessages = MutableSharedFlow<String>(extraBufferCapacity = 12)
     val snackbarMessages: SharedFlow<String> = _snackbarMessages.asSharedFlow()
 
-    val isDeviceRevoked: StateFlow<Boolean> = cloudSyncManager
-        .observeCurrentDeviceRevoked(currentUserId)
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
-            initialValue = false,
-        )
+    private val _sessionRegistered = MutableStateFlow(false)
+    private var initialLoadDone = false
+
+    val isDeviceRevoked: StateFlow<Boolean> = combine(
+        _sessionRegistered,
+        cloudSyncManager.observeCurrentDeviceRevoked(currentUserId),
+    ) { registered, revoked ->
+        registered && revoked
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+        initialValue = false,
+    )
 
     val activeDevices: StateFlow<List<DeviceSessionInfo>> = cloudSyncManager
         .observeActiveDevices(currentUserId)
@@ -299,43 +305,62 @@ class InventoryViewModel(
     init {
         viewModelScope.launch {
             _isBusy.value = true
-            // 1. Seed offline Room database only if both local and cloud are empty
-            val localParts = repository.getAllPartsOnce()
-            if (cloudSyncManager.isOnline()) {
-                cloudSyncManager.registerDeviceAndEnforceLimit(currentUserId)
-                    .onSuccess { evicted ->
-                        if (evicted > 0) {
-                            _snackbarMessages.tryEmit("Nakatona ny finday taloha ($evicted) satria tafiditra mihoatra ny 3.")
+            try {
+                // 1. Seed offline Room database only if both local and cloud are empty
+                val localParts = repository.getAllPartsOnce()
+                if (cloudSyncManager.isOnline()) {
+                    cloudSyncManager.registerDeviceAndEnforceLimit(currentUserId)
+                        .onSuccess { evicted ->
+                            _sessionRegistered.value = true
+                            if (evicted > 0) {
+                                _snackbarMessages.tryEmit("Nakatona ny finday taloha ($evicted) satria tafiditra mihoatra ny 3.")
+                            }
                         }
+                    val cloudPull = cloudSyncManager.pullAllFromCloud()
+                    val cloudData = cloudPull.getOrNull()
+                    if (cloudData != null && (cloudData.parts.isNotEmpty() || cloudData.movements.isNotEmpty() || cloudData.expenses.isNotEmpty())) {
+                        repository.mergeCloudSnapshot(cloudData)
+                    } else if (localParts.isEmpty()) {
+                        repository.ensureInitialCatalogSeeded()
+                            .onSuccess { count ->
+                                if (count > 0) _snackbarMessages.tryEmit("Nampidirina ho azy ny kojakoja $count.")
+                            }
                     }
-                val cloudPull = cloudSyncManager.pullAllFromCloud()
-                val cloudData = cloudPull.getOrNull()
-                if (cloudData != null && (cloudData.parts.isNotEmpty() || cloudData.movements.isNotEmpty() || cloudData.expenses.isNotEmpty())) {
-                    repository.mergeCloudSnapshot(cloudData)
+                    pushToCloudQuietly()
                 } else if (localParts.isEmpty()) {
                     repository.ensureInitialCatalogSeeded()
                         .onSuccess { count ->
-                            if (count > 0) _snackbarMessages.tryEmit("Nampidirina ho azy ny kojakoja $count.")
+                            if (count > 0) _snackbarMessages.tryEmit("Nampidirina ho azy (Offline) ny kojakoja $count.")
                         }
                 }
-                pushToCloudQuietly()
-            } else if (localParts.isEmpty()) {
-                repository.ensureInitialCatalogSeeded()
-                    .onSuccess { count ->
-                        if (count > 0) _snackbarMessages.tryEmit("Nampidirina ho azy (Offline) ny kojakoja $count.")
-                    }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Init sync error", e)
+            } finally {
+                initialLoadDone = true
+                _isBusy.value = false
             }
-            _isBusy.value = false
         }
 
         // Observe connectivity for auto-sync whenever data comes back online
         viewModelScope.launch {
-            cloudSyncManager.observeNetworkAvailable().collect { available ->
-                val wasOffline = !_isOnline.value
-                _isOnline.value = available
-                if (available && wasOffline) {
-                    pushToCloudQuietly()
+            try {
+                cloudSyncManager.observeNetworkAvailable().collect { available ->
+                    val wasOffline = !_isOnline.value
+                    _isOnline.value = available
+                    if (available && wasOffline && initialLoadDone) {
+                        if (!_sessionRegistered.value) {
+                            cloudSyncManager.registerDeviceAndEnforceLimit(currentUserId)
+                                .onSuccess { _sessionRegistered.value = true }
+                        }
+                        pushToCloudQuietly()
+                    }
                 }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Network observer error", e)
             }
         }
     }
@@ -540,6 +565,9 @@ class InventoryViewModel(
             repository.deletePart(part.id)
                 .onSuccess {
                     _counterCart.update { it - part.id }
+                    if (cloudSyncManager.isOnline()) {
+                        cloudSyncManager.deletePartInCloud(part.id)
+                    }
                     _snackbarMessages.tryEmit("Voafafa ny ${part.name}.")
                     onComplete()
                 }
@@ -579,12 +607,39 @@ class InventoryViewModel(
         viewModelScope.launch {
             repository.deleteExpense(expense.id)
                 .onSuccess {
+                    if (cloudSyncManager.isOnline()) {
+                        cloudSyncManager.deleteExpenseInCloud(expense.id)
+                    }
                     _snackbarMessages.tryEmit("Voafafa ny fandaniana: ${expense.title}.")
                     onComplete()
                 }
                 .onFailure { err ->
                     _snackbarMessages.tryEmit(err.localizedMessage ?: "Tsy nahomby ny famafana fandaniana.")
                 }
+        }
+    }
+
+    fun syncQuietlyOnResume() {
+        if (!initialLoadDone || !cloudSyncManager.isOnline() || _isSyncing.value) return
+        viewModelScope.launch {
+            _isSyncing.value = true
+            try {
+                if (!_sessionRegistered.value) {
+                    cloudSyncManager.registerDeviceAndEnforceLimit(currentUserId)
+                        .onSuccess { _sessionRegistered.value = true }
+                }
+                cloudSyncManager.pullAllFromCloud().getOrNull()?.let { repository.mergeCloudSnapshot(it) }
+                val parts = repository.getAllPartsOnce()
+                val movements = repository.getAllMovementsOnce()
+                val expenses = repository.getAllExpensesOnce()
+                cloudSyncManager.pushAllToCloud(parts, movements, expenses, displayName)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Resume sync error", e)
+            } finally {
+                _isSyncing.value = false
+            }
         }
     }
 

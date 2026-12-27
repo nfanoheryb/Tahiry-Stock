@@ -104,6 +104,7 @@ fun InventoryScreen(
         onComplete: () -> Unit,
     ) -> Unit,
     onDeletePart: (SparePart, onComplete: () -> Unit) -> Unit,
+    onAddToCart: (SparePart) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var inspectedPartId by remember { mutableStateOf<String?>(null) }
@@ -334,6 +335,7 @@ fun InventoryScreen(
                                     inspectedPartId = null
                                 }
                             },
+                            onAddToCart = { onAddToCart(inspectedPart) },
                             onShareQr = { qrSharePart = inspectedPart },
                         )
                     }
@@ -379,6 +381,11 @@ fun InventoryScreen(
                         onDeletePart(inspectedPart) {
                             inspectedPartId = null
                         }
+                    },
+                    onAddToCart = {
+                        val target = inspectedPart
+                        inspectedPartId = null
+                        onAddToCart(target)
                     },
                     onShareQr = {
                         val target = inspectedPart
@@ -526,10 +533,7 @@ private fun SparePartCard(
                     ) {
                         IconButton(
                             onClick = onQuickSell,
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .size(40.dp)
-                                .testTag("quick_sell_${part.id}"),
+                            modifier = Modifier.testTag("quick_sell_${part.id}"),
                         ) {
                             Icon(
                                 imageVector = Icons.Outlined.Remove,
@@ -545,10 +549,7 @@ private fun SparePartCard(
                     ) {
                         IconButton(
                             onClick = onQuickRestock,
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .size(40.dp)
-                                .testTag("quick_restock_${part.id}"),
+                            modifier = Modifier.testTag("quick_restock_${part.id}"),
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.Add,

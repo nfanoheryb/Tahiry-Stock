@@ -84,6 +84,7 @@ fun OverviewScreen(
     onOpenQrShare: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenLedger: () -> Unit,
+    onSyncNow: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val workshop = LocalWorkshopColors.current
@@ -132,21 +133,24 @@ fun OverviewScreen(
                                 Surface(
                                     color = if (isOnline) workshop.healthyContainer else workshop.warningContainer,
                                     shape = RoundedCornerShape(8.dp),
+                                    modifier = Modifier
+                                        .clickable(enabled = !isSyncing, onClick = onSyncNow)
+                                        .testTag("overview_sync_badge"),
                                 ) {
                                     Row(
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
                                         Icon(
                                             imageVector = if (isOnline) Icons.Outlined.CloudDone else Icons.Outlined.CloudOff,
-                                            contentDescription = null,
+                                            contentDescription = "Sync Gmail izao",
                                             tint = if (isOnline) workshop.healthy else workshop.warning,
                                             modifier = Modifier.size(14.dp),
                                         )
                                         Text(
                                             text = when {
-                                                isSyncing -> "SYNCHRONISATION..."
+                                                isSyncing -> "SYNC..."
                                                 isOnline -> "ONLINE • GMAIL SYNC"
                                                 else -> "OFFLINE • AN-FINDAY"
                                             },
@@ -237,6 +241,12 @@ fun OverviewScreen(
                                             style = MonoMediumStyle,
                                             color = MaterialTheme.colorScheme.onSurface,
                                             fontWeight = FontWeight.Bold,
+                                        )
+                                        val netBalance = stats.totalSalesRevenue - totalExpenses
+                                        Text(
+                                            text = "Vola sisa: ${formatAriary(netBalance)}",
+                                            style = MonoSmallStyle,
+                                            color = if (netBalance >= 0L) workshop.healthy else workshop.danger,
                                         )
                                     }
                                     Icon(

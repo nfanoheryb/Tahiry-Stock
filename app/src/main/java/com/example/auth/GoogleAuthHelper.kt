@@ -217,14 +217,16 @@ fun AuthScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val credentialManager = remember { CredentialManager.create(context) }
+    val credentialManager = remember(context) {
+        runCatching { CredentialManager.create(context) }.getOrNull()
+    }
     val workshop = LocalWorkshopColors.current
 
     var isLoading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(Unit) {
-        if (revokedMessage == null) {
+        if (revokedMessage == null && credentialManager != null) {
             attemptAutoSignIn(
                 context = context,
                 credentialManager = credentialManager,
@@ -339,10 +341,15 @@ fun AuthScreen(
                         onClick = {
                             onDismissRevokedMessage()
                             errorMessage = null
+                            val cm = credentialManager
+                            if (cm == null) {
+                                errorMessage = "Tsy misy Google Credential Manager amin'ity finday ity."
+                                return@Button
+                            }
                             isLoading = true
                             onGoogleSignInClicked(
                                 context = context,
-                                credentialManager = credentialManager,
+                                credentialManager = cm,
                                 onAuthSuccess = {
                                     isLoading = false
                                     onAuthSuccess()

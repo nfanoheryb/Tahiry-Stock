@@ -47,7 +47,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
@@ -80,6 +82,7 @@ import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 
 const val ROUTE_OVERVIEW = "overview"
 const val ROUTE_INVENTORY = "inventory"
@@ -195,7 +198,9 @@ private fun AuthenticatedTahiryShell(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val credentialManager = remember { CredentialManager.create(context) }
+    val credentialManager = remember(context) {
+        runCatching { CredentialManager.create(context) }.getOrNull()
+    }
 
     val viewModel: InventoryViewModel = viewModel(
         key = user.uid,
@@ -218,15 +223,26 @@ private fun AuthenticatedTahiryShell(
         }
     )
 
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        viewModel.syncQuietlyOnResume()
+    }
+
     val isDeviceRevoked by viewModel.isDeviceRevoked.collectAsStateWithLifecycle()
+    var revocationHandled by remember(user.uid) { mutableStateOf(false) }
     LaunchedEffect(isDeviceRevoked) {
-        if (isDeviceRevoked) {
+        if (isDeviceRevoked && !revocationHandled) {
+            revocationHandled = true
             onDeviceRevoked()
-            signOut(
-                credentialManager = credentialManager,
-                scope = scope,
-                beforeSignOut = {},
-            )
+            val cm = credentialManager
+            if (cm != null) {
+                signOut(
+                    credentialManager = cm,
+                    scope = scope,
+                    beforeSignOut = {},
+                )
+            } else {
+                Firebase.auth.signOut()
+            }
         }
     }
 
@@ -379,6 +395,7 @@ private fun AuthenticatedTahiryShell(
                             onOpenQrShare = { showFullQrDialog = true },
                             onOpenSettings = ::openSettings,
                             onOpenLedger = { navigateToTab(ROUTE_LEDGER) },
+                            onSyncNow = viewModel::syncNow,
                         )
                     }
                     composable(ROUTE_INVENTORY) {
@@ -399,6 +416,10 @@ private fun AuthenticatedTahiryShell(
                             },
                             onSavePart = viewModel::savePart,
                             onDeletePart = viewModel::deletePart,
+                            onAddToCart = { part ->
+                                viewModel.updateCartQuantity(part.id, 1L)
+                                navigateToTab(ROUTE_COUNTER)
+                            },
                         )
                     }
                     composable(ROUTE_COUNTER) {
@@ -458,11 +479,19 @@ private fun AuthenticatedTahiryShell(
                             onRestoreBackupJson = viewModel::restoreFullBackupJson,
                             onDeleteCloudData = viewModel::deleteGmailCloudData,
                             onSignOut = {
-                                signOut(
-                                    credentialManager = credentialManager,
-                                    scope = scope,
-                                    beforeSignOut = { viewModel.prepareSignOutCleanup() },
-                                )
+                                val cm = credentialManager
+                                if (cm != null) {
+                                    signOut(
+                                        credentialManager = cm,
+                                        scope = scope,
+                                        beforeSignOut = { viewModel.prepareSignOutCleanup() },
+                                    )
+                                } else {
+                                    scope.launch {
+                                        runCatching { viewModel.prepareSignOutCleanup() }
+                                        Firebase.auth.signOut()
+                                    }
+                                }
                             },
                         )
                     }

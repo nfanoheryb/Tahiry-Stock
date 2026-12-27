@@ -22,6 +22,7 @@ import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.QrCode2
 import androidx.compose.material.icons.outlined.Remove
+import androidx.compose.material.icons.outlined.ShoppingCart
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -127,6 +128,7 @@ fun PartDetailContent(
     onQuickAdjust: (Long, MovementType) -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
+    onAddToCart: (() -> Unit)? = null,
     onShareQr: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
@@ -294,6 +296,24 @@ fun PartDetailContent(
                     .testTag("detail_restock_five_button"),
             ) {
                 Text(stringResource(R.string.part_action_restock_five), maxLines = 1)
+            }
+        }
+
+        if (onAddToCart != null) {
+            Button(
+                onClick = onAddToCart,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("detail_add_to_cart_button"),
+            ) {
+                Icon(Icons.Outlined.ShoppingCart, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Ampidiro anaty Harona (Varotra)")
             }
         }
 
