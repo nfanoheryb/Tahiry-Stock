@@ -10,10 +10,14 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -39,6 +43,8 @@ import androidx.compose.material.icons.outlined.DeleteForever
 import androidx.compose.material.icons.outlined.Devices
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Print
+import androidx.compose.material.icons.outlined.QrCode2
+import androidx.compose.material.icons.outlined.QrCodeScanner
 import androidx.compose.material.icons.outlined.Restore
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Store
@@ -69,6 +75,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
@@ -80,7 +88,9 @@ import com.example.data.DeviceSessionInfo
 import com.example.data.LicenseManager
 import com.example.data.LicensePlan
 import com.example.data.PairedPrinter
+import com.example.data.ShareLinkHelper
 import com.example.data.ShopSettings
+import com.example.ui.components.QrScannerDialog
 import com.example.ui.formatTimestamp
 import com.example.ui.theme.LocalWorkshopColors
 import com.example.ui.theme.MonoSmallStyle
@@ -88,6 +98,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
     userEmail: String,
@@ -106,6 +117,7 @@ fun SettingsScreen(
     onRestoreBackupJson: (json: String, replaceAll: Boolean) -> Unit,
     onDeleteCloudData: (alsoClearLocal: Boolean) -> Unit,
     onSignOut: () -> Unit,
+    onSaveApkUrl: (String) -> Unit = {},
     isSignedIn: Boolean = true,
     onSignInClick: () -> Unit = {},
     modifier: Modifier = Modifier,
@@ -192,14 +204,25 @@ fun SettingsScreen(
         }
     }
 
+    // APK download QR state
+    var apkUrlInput by remember(settings.apkDownloadUrl) { mutableStateOf(settings.apkDownloadUrl) }
+    val apkQrBitmap = remember(apkUrlInput) {
+        val trimmed = apkUrlInput.trim()
+        if (trimmed.isNotBlank()) ShareLinkHelper.generateQrBitmap(trimmed, sizePx = 520) else null
+    }
+
     // License & Code Generator state
     var licenseInput by remember { mutableStateOf("") }
     var licenseStatus by remember { mutableStateOf<String?>(null) }
     var licenseError by remember { mutableStateOf(false) }
+    var showLicenseQrScanner by remember { mutableStateOf(false) }
 
     var genPlan by remember { mutableStateOf(LicensePlan.DAYS_30) }
     var genTargetCode by remember { mutableStateOf("") }
     var generatedCode by remember { mutableStateOf("") }
+    val generatedQrBitmap = remember(generatedCode) {
+        if (generatedCode.isNotBlank()) ShareLinkHelper.generateQrBitmap(generatedCode, sizePx = 420) else null
+    }
 
     // Danger Zone Delete Gmail Cloud Data Dialog
     var showDeleteCloudDialog by remember { mutableStateOf(false) }
@@ -588,6 +611,90 @@ fun SettingsScreen(
                 }
             }
 
+            // 4b. APK Download QR Code Card
+            item {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(Icons.Outlined.QrCode2, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Text("QR Code hakana APK", style = MaterialTheme.typography.titleMedium)
+                        }
+                        Text(
+                            text = "Ataovy scan amin'ny finday hafa ity QR Code ity mba hakana ny APK Tahiry Stock.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        if (apkQrBitmap != null) {
+                            Image(
+                                bitmap = apkQrBitmap.asImageBitmap(),
+                                contentDescription = "QR Code hakana APK Tahiry Stock",
+                                modifier = Modifier
+                                    .size(200.dp)
+                                    .background(Color.White, RoundedCornerShape(14.dp))
+                                    .padding(10.dp),
+                            )
+                        }
+                        OutlinedTextField(
+                            value = apkUrlInput,
+                            onValueChange = { apkUrlInput = it },
+                            label = { Text("Rohy (URL) hakana APK") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth().testTag("settings_apk_url_input"),
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Button(
+                                onClick = { onSaveApkUrl(apkUrlInput) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("settings_save_apk_url_button"),
+                            ) {
+                                Text("Tehirizo rohy", maxLines = 1)
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    val link = apkUrlInput.trim()
+                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                    cm?.setPrimaryClip(ClipData.newPlainText("APK Tahiry Stock", link))
+                                    Toast.makeText(context, "Voadika ny rohy APK!", Toast.LENGTH_SHORT).show()
+                                },
+                                modifier = Modifier.height(48.dp),
+                            ) {
+                                Icon(Icons.Outlined.ContentCopy, contentDescription = "Adikao rohy", modifier = Modifier.size(18.dp))
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    val link = apkUrlInput.trim()
+                                    val share = Intent(Intent.ACTION_SEND).apply {
+                                        type = "text/plain"
+                                        putExtra(Intent.EXTRA_TEXT, "Alaivo eto ny APK Tahiry Stock: $link")
+                                    }
+                                    context.startActivity(Intent.createChooser(share, "Hizara rohy APK"))
+                                },
+                                modifier = Modifier.height(48.dp),
+                            ) {
+                                Icon(Icons.Outlined.Share, contentDescription = "Hizara rohy", modifier = Modifier.size(18.dp))
+                            }
+                        }
+                    }
+                }
+            }
+
             // 5. License Activation & Code Generator Card
             item {
                 Card(
@@ -642,13 +749,29 @@ fun SettingsScreen(
                             }
                         }
 
-                        OutlinedTextField(
-                            value = licenseInput,
-                            onValueChange = { licenseInput = it.uppercase() },
-                            label = { Text("Kaody lisansa (ohatra: TS-30D-ALL-...)") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth().testTag("settings_license_input"),
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            OutlinedTextField(
+                                value = licenseInput,
+                                onValueChange = { licenseInput = it.uppercase() },
+                                label = { Text("Kaody lisansa (TS-...)") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f).testTag("settings_license_input"),
+                            )
+                            IconButton(
+                                onClick = { showLicenseQrScanner = true },
+                                modifier = Modifier.testTag("settings_scan_license_button"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.QrCodeScanner,
+                                    contentDescription = "Scan QR lisansa",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                        }
                         Button(
                             onClick = {
                                 val res = onActivateLicense(licenseInput)
@@ -685,31 +808,47 @@ fun SettingsScreen(
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
                         )
-                        Row(
+                        FlowRow(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
                             listOf(
-                                LicensePlan.DAYS_30 to "30A",
-                                LicensePlan.DAYS_90 to "90A",
-                                LicensePlan.YEAR_1 to "1T",
-                                LicensePlan.LIFETIME to "LIFE",
-                            ).forEach { (plan, shortLabel) ->
+                                LicensePlan.DAYS_7 to "7 Andro",
+                                LicensePlan.DAYS_30 to "30 Andro",
+                                LicensePlan.DAYS_90 to "90 Andro",
+                                LicensePlan.DAYS_180 to "6 Volana",
+                                LicensePlan.YEAR_1 to "1 Taona",
+                                LicensePlan.LIFETIME to "Mandrakizay",
+                            ).forEach { (plan, label) ->
                                 FilterChip(
                                     selected = genPlan == plan,
                                     onClick = { genPlan = plan },
-                                    label = { Text(shortLabel, maxLines = 1) },
-                                    modifier = Modifier.weight(1f),
+                                    label = { Text(label, maxLines = 1) },
                                 )
                             }
                         }
                         OutlinedTextField(
                             value = genTargetCode,
                             onValueChange = { genTargetCode = it.uppercase() },
-                            label = { Text("Kaody finday lasibatra (avelao foana = ALL)") },
+                            label = { Text("Kaody finday lasibatra (foana = ALL)") },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth().testTag("settings_gen_target_input"),
                         )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            FilterChip(
+                                selected = genTargetCode.equals(settings.shortShopCode, ignoreCase = true),
+                                onClick = { genTargetCode = settings.shortShopCode },
+                                label = { Text("Ity finday (${settings.shortShopCode})") },
+                            )
+                            FilterChip(
+                                selected = genTargetCode.isBlank() || genTargetCode.equals("ALL", ignoreCase = true),
+                                onClick = { genTargetCode = "" },
+                                label = { Text("ALL (Rehetra)") },
+                            )
+                        }
                         OutlinedButton(
                             onClick = {
                                 generatedCode = LicenseManager.generateCode(genPlan, genTargetCode)
@@ -719,7 +858,7 @@ fun SettingsScreen(
                                 .height(48.dp)
                                 .testTag("settings_generate_code_button"),
                         ) {
-                            Text("Mamorona Kaody (${genPlan.code})")
+                            Text("Mamorona Kaody (${genPlan.labelMg})")
                         }
                         if (generatedCode.isNotBlank()) {
                             Surface(
@@ -730,6 +869,7 @@ fun SettingsScreen(
                                 Column(
                                     modifier = Modifier.padding(12.dp),
                                     verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
                                 ) {
                                     Text(
                                         text = generatedCode,
@@ -737,6 +877,16 @@ fun SettingsScreen(
                                         fontWeight = FontWeight.Bold,
                                         color = MaterialTheme.colorScheme.onSecondaryContainer,
                                     )
+                                    if (generatedQrBitmap != null) {
+                                        Image(
+                                            bitmap = generatedQrBitmap.asImageBitmap(),
+                                            contentDescription = "QR Code kaody lisansa",
+                                            modifier = Modifier
+                                                .size(140.dp)
+                                                .background(Color.White, RoundedCornerShape(10.dp))
+                                                .padding(6.dp),
+                                        )
+                                    }
                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                         TextButton(onClick = {
                                             val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
@@ -897,6 +1047,17 @@ fun SettingsScreen(
                     Text("Aoka ihany")
                 }
             },
+        )
+    }
+
+    if (showLicenseQrScanner) {
+        QrScannerDialog(
+            title = "Scan QR Kaody Lisansa",
+            onCodeScanned = { scanned ->
+                licenseInput = scanned.trim().uppercase()
+                showLicenseQrScanner = false
+            },
+            onDismiss = { showLicenseQrScanner = false },
         )
     }
 }

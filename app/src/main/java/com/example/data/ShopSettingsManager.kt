@@ -9,8 +9,10 @@ import java.util.UUID
 
 enum class LicensePlan(val code: String, val labelMg: String, val durationDays: Int) {
     TRIAL("TRIAL", "Andrana (7 andro)", 7),
+    DAYS_7("7D", "7 Andro (1 Herinandro)", 7),
     DAYS_30("30D", "1 Volana (30 andro)", 30),
     DAYS_90("90D", "3 Volana (90 andro)", 90),
+    DAYS_180("180D", "6 Volana (180 andro)", 180),
     YEAR_1("1Y", "1 Taona (365 andro)", 365),
     LIFETIME("LIFE", "Mandrakizay (Lifetime)", 36500);
 
@@ -32,6 +34,7 @@ data class ShopSettings(
     val licensePlan: LicensePlan = LicensePlan.TRIAL,
     val licenseExpiryMillis: Long = 0L,
     val lastSyncAtMillis: Long = 0L,
+    val apkDownloadUrl: String = ShopSettingsManager.DEFAULT_APK_DOWNLOAD_URL,
 ) {
     val isLicenseActive: Boolean
         get() = licensePlan == LicensePlan.LIFETIME || licenseExpiryMillis > System.currentTimeMillis()
@@ -86,6 +89,8 @@ class ShopSettingsManager(context: Context) {
             licensePlan = LicensePlan.fromName(prefs.getString(KEY_LICENSE_PLAN, LicensePlan.TRIAL.name) ?: LicensePlan.TRIAL.name),
             licenseExpiryMillis = expiry,
             lastSyncAtMillis = prefs.getLong(KEY_LAST_SYNC, 0L),
+            apkDownloadUrl = prefs.getString(KEY_APK_URL, DEFAULT_APK_DOWNLOAD_URL)
+                ?.trim()?.ifBlank { DEFAULT_APK_DOWNLOAD_URL } ?: DEFAULT_APK_DOWNLOAD_URL,
         )
     }
 
@@ -134,7 +139,14 @@ class ShopSettingsManager(context: Context) {
         _settings.value = _settings.value.copy(lastSyncAtMillis = timestampMillis)
     }
 
+    fun updateApkDownloadUrl(url: String) {
+        val cleanUrl = url.trim().ifBlank { DEFAULT_APK_DOWNLOAD_URL }.take(300)
+        prefs.edit().putString(KEY_APK_URL, cleanUrl).apply()
+        _settings.value = _settings.value.copy(apkDownloadUrl = cleanUrl)
+    }
+
     companion object {
+        const val DEFAULT_APK_DOWNLOAD_URL = "https://github.com/nfanoheryb/Tahiry-Stock/actions"
         private const val PREFS_NAME = "tahiry_stock_settings_v1"
         private const val KEY_SHOP_NAME = "shop_name"
         private const val KEY_PHONE = "phone"
@@ -147,5 +159,6 @@ class ShopSettingsManager(context: Context) {
         private const val KEY_LICENSE_PLAN = "license_plan"
         private const val KEY_LICENSE_EXPIRY = "license_expiry"
         private const val KEY_LAST_SYNC = "last_sync"
+        private const val KEY_APK_URL = "apk_download_url"
     }
 }

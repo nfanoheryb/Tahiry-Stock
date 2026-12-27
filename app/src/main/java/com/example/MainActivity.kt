@@ -497,6 +497,7 @@ private fun AuthenticatedTahiryShell(
                             onExportBackupJson = viewModel::exportFullBackupJson,
                             onRestoreBackupJson = viewModel::restoreFullBackupJson,
                             onDeleteCloudData = viewModel::deleteGmailCloudData,
+                            onSaveApkUrl = viewModel::saveApkDownloadUrl,
                             isSignedIn = viewModel.isCloudSignedIn,
                             onSignInClick = onRequestSignIn,
                             onSignOut = {

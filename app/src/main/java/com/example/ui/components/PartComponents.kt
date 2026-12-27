@@ -1,5 +1,7 @@
 package com.example.ui.components
 
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,6 +23,8 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.QrCode2
+import androidx.compose.material.icons.outlined.QrCodeScanner
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Remove
 import androidx.compose.material.icons.outlined.ShoppingCart
 import androidx.compose.material.icons.outlined.WarningAmber
@@ -31,6 +35,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -46,6 +51,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -53,6 +60,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.InitialCatalog
+import com.example.data.ShareLinkHelper
+import java.util.UUID
 import com.example.model.MovementType
 import com.example.model.PartCategory
 import com.example.model.SparePart
@@ -491,7 +500,16 @@ fun PartEditorSheet(
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
-    var refCode by remember(existingPart) { mutableStateOf(existingPart?.refCode ?: "") }
+    fun randomPartQrCode(): String =
+        "TS-${UUID.randomUUID().toString().replace("-", "").take(6).uppercase()}"
+
+    var refCode by remember(existingPart) {
+        mutableStateOf(
+            if (existingPart != null) existingPart.refCode
+            else randomPartQrCode()
+        )
+    }
+    var showQrScanner by remember { mutableStateOf(false) }
     var name by remember(existingPart) { mutableStateOf(existingPart?.name ?: "") }
     var selectedCategory by remember(existingPart) {
         mutableStateOf(
@@ -504,6 +522,13 @@ fun PartEditorSheet(
     var sellText by remember(existingPart) { mutableStateOf((existingPart?.sellingPrice ?: 0L).toString()) }
     var thresholdText by remember(existingPart) { mutableStateOf((existingPart?.lowStockThreshold ?: 5L).toString()) }
     var validationError by remember { mutableStateOf<String?>(null) }
+
+    val liveQrValue = remember(refCode, name, existingPart) {
+        refCode.trim().ifBlank { existingPart?.id ?: name.trim() }
+    }
+    val liveQrBitmap = remember(liveQrValue) {
+        if (liveQrValue.isNotBlank()) ShareLinkHelper.generateQrBitmap(liveQrValue, sizePx = 360) else null
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -529,10 +554,10 @@ fun PartEditorSheet(
                 OutlinedTextField(
                     value = refCode,
                     onValueChange = { if (it.length <= 40) refCode = it },
-                    label = { Text(stringResource(R.string.field_ref_code)) },
+                    label = { Text("QR / n°") },
                     singleLine = true,
                     modifier = Modifier
-                        .weight(0.35f)
+                        .weight(0.42f)
                         .testTag("editor_ref_input"),
                 )
                 OutlinedTextField(
@@ -541,9 +566,83 @@ fun PartEditorSheet(
                     label = { Text(stringResource(R.string.field_part_name)) },
                     singleLine = true,
                     modifier = Modifier
-                        .weight(0.65f)
+                        .weight(0.58f)
                         .testTag("editor_name_input"),
                 )
+            }
+
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    modifier = Modifier.padding(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    if (liveQrBitmap != null) {
+                        Image(
+                            bitmap = liveQrBitmap.asImageBitmap(),
+                            contentDescription = "QR Code kojakoja",
+                            modifier = Modifier
+                                .size(76.dp)
+                                .background(Color.White, RoundedCornerShape(8.dp))
+                                .padding(4.dp),
+                        )
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .size(76.dp)
+                                .background(Color.White, RoundedCornerShape(8.dp)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.QrCode2,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(36.dp),
+                            )
+                        }
+                    }
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            text = "QR Code kojakoja (mandeha ho azy)",
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                        Text(
+                            text = liveQrValue.ifBlank { "Tsy mbola misy kaody" },
+                            style = MonoSmallStyle,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            IconButton(
+                                onClick = { refCode = randomPartQrCode() },
+                                modifier = Modifier.testTag("editor_regenerate_qr_button"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Refresh,
+                                    contentDescription = "Hamorona QR vaovao",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                            IconButton(
+                                onClick = { showQrScanner = true },
+                                modifier = Modifier.testTag("editor_scan_qr_button"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.QrCodeScanner,
+                                    contentDescription = "Scan QR/Code-barres",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                        }
+                    }
+                }
             }
 
             Text(
@@ -648,7 +747,8 @@ fun PartEditorSheet(
                                 validationError = "Ny fetra dia 0 hatramin'ny 10,000."
                             else -> {
                                 validationError = null
-                                onSave(refCode.trim(), cleanName, selectedCategory.label, qty, buy, sell, threshold)
+                                val finalRef = refCode.trim().ifBlank { randomPartQrCode() }
+                                onSave(finalRef, cleanName, selectedCategory.label, qty, buy, sell, threshold)
                             }
                         }
                     },
@@ -661,6 +761,20 @@ fun PartEditorSheet(
                 }
             }
         }
+    }
+
+    if (showQrScanner) {
+        QrScannerDialog(
+            title = "Scan QR / Code-barres kojakoja",
+            onCodeScanned = { scanned ->
+                val cleaned = scanned.trim().take(40)
+                if (cleaned.isNotBlank()) {
+                    refCode = cleaned
+                }
+                showQrScanner = false
+            },
+            onDismiss = { showQrScanner = false },
+        )
     }
 }
 

@@ -686,6 +686,11 @@ class InventoryViewModel(
         _snackbarMessages.tryEmit("Printsy Bluetooth voafidy: $name")
     }
 
+    fun saveApkDownloadUrl(url: String) {
+        settingsManager.updateApkDownloadUrl(url)
+        _snackbarMessages.tryEmit("Voatahiry ny rohy hakana APK!")
+    }
+
     fun activateLicense(rawCode: String): Result<String> {
         val currentCode = settingsManager.settings.value.shortShopCode
         val res = LicenseManager.validateCode(rawCode, currentCode)
