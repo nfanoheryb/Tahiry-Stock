@@ -28,9 +28,9 @@ jobs:
         run: |
           rm -f debug.keystore
           if [ -n "$KEYSTORE_B64" ]; then
-            printf '%s' "$KEYSTORE_B64" | tr -d '\r\n ' | base64 -d > debug.keystore
+            python3 -c 'import os,re,base64,sys; raw=os.environ["KEYSTORE_B64"]; clean=re.sub(r"[^A-Za-z0-9+/=]","",raw); print("RAW_LEN=",len(raw),"CLEAN_LEN=",len(clean),"EXPECTED=3536"); print("STARTS_OK=",clean.startswith("MIIKVg"),"ENDS_OK=",clean.endswith("InEA==")); (len(clean)==3536) or sys.exit("Diso halava ny Secret: tokony 3536 litera, MIIKVg ... InEA=="); open("debug.keystore","wb").write(base64.b64decode(clean,validate=True))'
           elif [ -f debug.keystore.base64 ]; then
-            tr -d '\r\n ' < debug.keystore.base64 | base64 -d > debug.keystore
+            tr -cd 'A-Za-z0-9+/=' < debug.keystore.base64 | base64 -d > debug.keystore
           else
             echo "::error::Tsy hita ny DEBUG_KEYSTORE_BASE64 Secret!"
             exit 1
