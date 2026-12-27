@@ -10,7 +10,11 @@ data class ValidatedLicense(
 )
 
 object LicenseManager {
+    const val OWNER_EMAIL = "nfanohery@gmail.com"
     private const val SIGNATURE_NAMESPACE = "TAHIRY-STOCK-LICENSE-SIGN-V1"
+
+    fun isOwnerEmail(email: String): Boolean =
+        email.trim().equals(OWNER_EMAIL, ignoreCase = true)
 
     /**
      * Generates a signed activation code for a plan and optional target shop/device code.

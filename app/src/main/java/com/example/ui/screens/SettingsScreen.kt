@@ -801,112 +801,114 @@ fun SettingsScreen(
                             )
                         }
 
-                        HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                        if (isSignedIn && LicenseManager.isOwnerEmail(userEmail)) {
+                            HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
 
-                        Text(
-                            text = "Mamorona Kaody Lisansa",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                        )
-                        FlowRow(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            listOf(
-                                LicensePlan.DAYS_7 to "7 Andro",
-                                LicensePlan.DAYS_30 to "30 Andro",
-                                LicensePlan.DAYS_90 to "90 Andro",
-                                LicensePlan.DAYS_180 to "6 Volana",
-                                LicensePlan.YEAR_1 to "1 Taona",
-                                LicensePlan.LIFETIME to "Mandrakizay",
-                            ).forEach { (plan, label) ->
+                            Text(
+                                text = "Mamorona Kaody Lisansa (Tompony)",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            FlowRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                listOf(
+                                    LicensePlan.DAYS_7 to "7 Andro",
+                                    LicensePlan.DAYS_30 to "30 Andro",
+                                    LicensePlan.DAYS_90 to "90 Andro",
+                                    LicensePlan.DAYS_180 to "6 Volana",
+                                    LicensePlan.YEAR_1 to "1 Taona",
+                                    LicensePlan.LIFETIME to "Mandrakizay",
+                                ).forEach { (plan, label) ->
+                                    FilterChip(
+                                        selected = genPlan == plan,
+                                        onClick = { genPlan = plan },
+                                        label = { Text(label, maxLines = 1) },
+                                    )
+                                }
+                            }
+                            OutlinedTextField(
+                                value = genTargetCode,
+                                onValueChange = { genTargetCode = it.uppercase() },
+                                label = { Text("Kaody finday lasibatra (foana = ALL)") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth().testTag("settings_gen_target_input"),
+                            )
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
                                 FilterChip(
-                                    selected = genPlan == plan,
-                                    onClick = { genPlan = plan },
-                                    label = { Text(label, maxLines = 1) },
+                                    selected = genTargetCode.equals(settings.shortShopCode, ignoreCase = true),
+                                    onClick = { genTargetCode = settings.shortShopCode },
+                                    label = { Text("Ity finday (${settings.shortShopCode})") },
+                                )
+                                FilterChip(
+                                    selected = genTargetCode.isBlank() || genTargetCode.equals("ALL", ignoreCase = true),
+                                    onClick = { genTargetCode = "" },
+                                    label = { Text("ALL (Rehetra)") },
                                 )
                             }
-                        }
-                        OutlinedTextField(
-                            value = genTargetCode,
-                            onValueChange = { genTargetCode = it.uppercase() },
-                            label = { Text("Kaody finday lasibatra (foana = ALL)") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth().testTag("settings_gen_target_input"),
-                        )
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            FilterChip(
-                                selected = genTargetCode.equals(settings.shortShopCode, ignoreCase = true),
-                                onClick = { genTargetCode = settings.shortShopCode },
-                                label = { Text("Ity finday (${settings.shortShopCode})") },
-                            )
-                            FilterChip(
-                                selected = genTargetCode.isBlank() || genTargetCode.equals("ALL", ignoreCase = true),
-                                onClick = { genTargetCode = "" },
-                                label = { Text("ALL (Rehetra)") },
-                            )
-                        }
-                        OutlinedButton(
-                            onClick = {
-                                generatedCode = LicenseManager.generateCode(genPlan, genTargetCode)
-                            },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(48.dp)
-                                .testTag("settings_generate_code_button"),
-                        ) {
-                            Text("Mamorona Kaody (${genPlan.labelMg})")
-                        }
-                        if (generatedCode.isNotBlank()) {
-                            Surface(
-                                color = MaterialTheme.colorScheme.secondaryContainer,
-                                shape = RoundedCornerShape(10.dp),
-                                modifier = Modifier.fillMaxWidth(),
+                            OutlinedButton(
+                                onClick = {
+                                    generatedCode = LicenseManager.generateCode(genPlan, genTargetCode)
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("settings_generate_code_button"),
                             ) {
-                                Column(
-                                    modifier = Modifier.padding(12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                Text("Mamorona Kaody (${genPlan.labelMg})")
+                            }
+                            if (generatedCode.isNotBlank()) {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.secondaryContainer,
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.fillMaxWidth(),
                                 ) {
-                                    Text(
-                                        text = generatedCode,
-                                        fontFamily = FontFamily.Monospace,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                    )
-                                    if (generatedQrBitmap != null) {
-                                        Image(
-                                            bitmap = generatedQrBitmap.asImageBitmap(),
-                                            contentDescription = "QR Code kaody lisansa",
-                                            modifier = Modifier
-                                                .size(140.dp)
-                                                .background(Color.White, RoundedCornerShape(10.dp))
-                                                .padding(6.dp),
+                                    Column(
+                                        modifier = Modifier.padding(12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                    ) {
+                                        Text(
+                                            text = generatedCode,
+                                            fontFamily = FontFamily.Monospace,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onSecondaryContainer,
                                         )
-                                    }
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        TextButton(onClick = {
-                                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                            cm?.setPrimaryClip(ClipData.newPlainText("Kaody Lisansa", generatedCode))
-                                            Toast.makeText(context, "Voadika ilay kaody!", Toast.LENGTH_SHORT).show()
-                                        }) {
-                                            Icon(Icons.Outlined.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
-                                            Spacer(Modifier.width(4.dp))
-                                            Text("Adikao")
+                                        if (generatedQrBitmap != null) {
+                                            Image(
+                                                bitmap = generatedQrBitmap.asImageBitmap(),
+                                                contentDescription = "QR Code kaody lisansa",
+                                                modifier = Modifier
+                                                    .size(140.dp)
+                                                    .background(Color.White, RoundedCornerShape(10.dp))
+                                                    .padding(6.dp),
+                                            )
                                         }
-                                        TextButton(onClick = {
-                                            val share = Intent(Intent.ACTION_SEND).apply {
-                                                type = "text/plain"
-                                                putExtra(Intent.EXTRA_TEXT, "Kaody lisansa Tahiry Stock (${genPlan.labelMg}): $generatedCode")
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            TextButton(onClick = {
+                                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                                cm?.setPrimaryClip(ClipData.newPlainText("Kaody Lisansa", generatedCode))
+                                                Toast.makeText(context, "Voadika ilay kaody!", Toast.LENGTH_SHORT).show()
+                                            }) {
+                                                Icon(Icons.Outlined.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                Spacer(Modifier.width(4.dp))
+                                                Text("Adikao")
                                             }
-                                            context.startActivity(Intent.createChooser(share, "Hizara kaody"))
-                                        }) {
-                                            Icon(Icons.Outlined.Share, contentDescription = null, modifier = Modifier.size(16.dp))
-                                            Spacer(Modifier.width(4.dp))
-                                            Text("Hizara")
+                                            TextButton(onClick = {
+                                                val share = Intent(Intent.ACTION_SEND).apply {
+                                                    type = "text/plain"
+                                                    putExtra(Intent.EXTRA_TEXT, "Kaody lisansa Tahiry Stock (${genPlan.labelMg}): $generatedCode")
+                                                }
+                                                context.startActivity(Intent.createChooser(share, "Hizara kaody"))
+                                            }) {
+                                                Icon(Icons.Outlined.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                Spacer(Modifier.width(4.dp))
+                                                Text("Hizara")
+                                            }
                                         }
                                     }
                                 }
