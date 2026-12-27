@@ -3,7 +3,10 @@ package com.example.auth
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.pm.PackageManager
+import android.os.Build
 import android.util.Log
+import java.security.MessageDigest
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -70,9 +73,11 @@ import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GoogleAuthProvider
+import com.google.firebase.auth.OAuthProvider
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
@@ -96,26 +101,48 @@ fun FirebaseAuth.authStateFlow(): Flow<FirebaseUser?> = callbackFlow {
     awaitClose { removeAuthStateListener(listener) }
 }
 
+@Suppress("DEPRECATION")
+fun getInstalledApkSha1(context: Context): String {
+    return runCatching {
+        val pm = context.packageManager
+        val pkgName = context.packageName
+        val certs = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val info = pm.getPackageInfo(pkgName, PackageManager.GET_SIGNING_CERTIFICATES)
+            val signingInfo = info.signingInfo
+            if (signingInfo == null) null
+            else if (signingInfo.hasMultipleSigners()) signingInfo.apkContentsSigners
+            else signingInfo.signingCertificateHistory
+        } else {
+            pm.getPackageInfo(pkgName, PackageManager.GET_SIGNATURES).signatures
+        }
+        val bytes = certs?.firstOrNull()?.toByteArray() ?: return@runCatching "UNKNOWN"
+        val digest = MessageDigest.getInstance("SHA-1").digest(bytes)
+        digest.joinToString(":") { "%02X".format(it) }
+    }.getOrElse { "ERR" }
+}
+
+private const val EXPECTED_DEBUG_SHA1 = "F1:C6:4D:54:BA:36:C6:A4:8F:83:65:65:1C:35:BB:51:C0:E3:45:E6"
+
 fun attemptAutoSignIn(
     context: Context,
     credentialManager: CredentialManager,
     onAuthSuccess: () -> Unit,
     onUnauthenticated: () -> Unit,
     scope: CoroutineScope,
-) {
+): Job? {
     if (runCatching { Firebase.auth.currentUser }.getOrNull() != null) {
         onAuthSuccess()
-        return
+        return null
     }
     val activity = context.findActivity() ?: run {
         onUnauthenticated()
-        return
+        return null
     }
     val clientId = try {
         context.getString(R.string.default_web_client_id)
     } catch (_: Exception) {
         onUnauthenticated()
-        return
+        return null
     }
     val googleIdOption = GetGoogleIdOption.Builder()
         .setFilterByAuthorizedAccounts(true)
@@ -126,7 +153,7 @@ fun attemptAutoSignIn(
         .addCredentialOption(googleIdOption)
         .build()
 
-    scope.launch {
+    return scope.launch {
         try {
             val cred = credentialManager.getCredential(activity, request).credential
             if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
@@ -142,6 +169,30 @@ fun attemptAutoSignIn(
             onUnauthenticated()
         }
     }
+}
+
+private suspend fun exchangeGoogleCredential(
+    credential: androidx.credentials.Credential,
+): Result<Unit> {
+    return if (credential is CustomCredential && credential.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
+        runCatching {
+            val token = GoogleIdTokenCredential.createFrom(credential.data).idToken
+            Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
+            Unit
+        }
+    } else {
+        Result.failure(IllegalStateException("Karazana kaonty tsy fantatra."))
+    }
+}
+
+private fun formatDiagnosticError(context: Context, rawDetail: String): String {
+    val sha1 = getInstalledApkSha1(context)
+    val shaStatus = if (sha1.equals(EXPECTED_DEBUG_SHA1, ignoreCase = true)) {
+        "SHA-1 OK (${sha1.take(11)}...)"
+    } else {
+        "SHA-1 DISO: ${sha1.take(17)}... (tokony ${EXPECTED_DEBUG_SHA1.take(11)}...)"
+    }
+    return "Nikatona ny Google Sign-In: $rawDetail\n$shaStatus"
 }
 
 fun onGoogleSignInClicked(
@@ -163,26 +214,45 @@ fun onGoogleSignInClicked(
         return
     }
     val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
-    val request = GetCredentialRequest.Builder().addCredentialOption(signInOption).build()
+    val primaryRequest = GetCredentialRequest.Builder().addCredentialOption(signInOption).build()
 
     scope.launch {
         try {
-            val cred = credentialManager.getCredential(activity, request).credential
-            if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
-                val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
-                Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
-                onAuthSuccess()
-            } else {
-                onAuthError("Karazana kaonty tsy fantatra.")
-            }
+            val cred = credentialManager.getCredential(activity, primaryRequest).credential
+            exchangeGoogleCredential(cred)
+                .onSuccess { onAuthSuccess() }
+                .onFailure { err ->
+                    onAuthError("Tsy nahomby Firebase Auth: ${err.localizedMessage ?: err.javaClass.simpleName}")
+                }
         } catch (e: GetCredentialCancellationException) {
-            Log.w("Auth", "Google Sign-In cancelled or dismissed: ${e.message}", e)
-            val detail = e.errorMessage?.toString()?.trim().orEmpty()
-            if (detail.isNotBlank()) {
-                onAuthError("Nikatona ny Google Sign-In: $detail")
-            } else {
+            Log.w("Auth", "Primary Google Sign-In cancelled: ${e.message}", e)
+            // Fallback: try GetGoogleIdOption (one option per request) — more reliable on MIUI/HyperOS
+            try {
+                val fallbackOption = GetGoogleIdOption.Builder()
+                    .setFilterByAuthorizedAccounts(false)
+                    .setServerClientId(clientId)
+                    .build()
+                val fallbackRequest = GetCredentialRequest.Builder()
+                    .addCredentialOption(fallbackOption)
+                    .build()
+                val cred = credentialManager.getCredential(activity, fallbackRequest).credential
+                exchangeGoogleCredential(cred)
+                    .onSuccess { onAuthSuccess() }
+                    .onFailure { err ->
+                        onAuthError("Tsy nahomby Firebase Auth: ${err.localizedMessage ?: err.javaClass.simpleName}")
+                    }
+            } catch (fe: GetCredentialCancellationException) {
+                Log.w("Auth", "Fallback Google Sign-In also cancelled: ${fe.message}", fe)
+                val detail = fe.errorMessage?.toString()?.trim().orEmpty()
+                    .ifBlank { e.errorMessage?.toString()?.trim().orEmpty() }
+                    .ifBlank { "activity is cancelled" }
                 onAuthCancelled()
-                onAuthError("Nikatona ny Google Sign-In. Hamarino ny kaonty Gmail ao amin'ny Paramètres finday, na tsindrio 'Hanohy Offline'.")
+                onAuthError(formatDiagnosticError(context, detail))
+            } catch (fe: CancellationException) {
+                throw fe
+            } catch (fe: Exception) {
+                Log.w("Auth", "Fallback Google Sign-In failed: ${fe.message}", fe)
+                onAuthError(formatDiagnosticError(context, fe.localizedMessage ?: fe.javaClass.simpleName))
             }
         } catch (e: CancellationException) {
             throw e
@@ -191,12 +261,49 @@ fun onGoogleSignInClicked(
             val friendly = when {
                 e.message?.contains("DEVELOPER_ERROR", ignoreCase = true) == true ||
                     e.message?.contains("10:", ignoreCase = true) == true ->
-                    "Diso ny fanamarinana SHA-1 amin'ny Google Sign-In (ampiasao ny APK avy amin'ny debug.keystore marina)."
+                    "Diso ny fanamarinana SHA-1 amin'ny Google Sign-In."
                 e.message?.contains("NoCredential", ignoreCase = true) == true ->
                     "Tsy hita ny kaonty Gmail ao amin'ity finday ity. Ampidiro Gmail ao amin'ny Paramètres finday."
                 else -> e.localizedMessage ?: e.javaClass.simpleName
             }
-            onAuthError("Tsy nahomby ny Gmail: $friendly")
+            onAuthError(formatDiagnosticError(context, friendly))
+        }
+    }
+}
+
+fun onGoogleBrowserSignInClicked(
+    context: Context,
+    onAuthSuccess: () -> Unit,
+    onAuthError: (String) -> Unit,
+    scope: CoroutineScope,
+) {
+    val activity = context.findActivity() ?: run {
+        onAuthError("Tsy hita ny sehatra fanokafana Chrome.")
+        return
+    }
+    val provider = OAuthProvider.newBuilder("google.com")
+        .setScopes(listOf("email", "profile"))
+        .build()
+
+    scope.launch {
+        try {
+            val auth = Firebase.auth
+            val pending = auth.pendingAuthResult
+            val result = if (pending != null) {
+                pending.await()
+            } else {
+                auth.startActivityForSignInWithProvider(activity, provider).await()
+            }
+            if (result.user != null) {
+                onAuthSuccess()
+            } else {
+                onAuthError("Tsy nisy kaonty Gmail tafaverina avy amin'ny navigateur.")
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e("Auth", "Browser Google Sign-In failed", e)
+            onAuthError("Chrome Gmail error: ${e.localizedMessage ?: e.javaClass.simpleName}")
         }
     }
 }
@@ -242,10 +349,17 @@ fun AuthScreen(
 
     var isLoading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    var autoSignInJob by remember { mutableStateOf<Job?>(null) }
 
     LaunchedEffect(Unit) {
+        // Complete any pending Chrome OAuth sign-in result after process recreation
+        runCatching {
+            Firebase.auth.pendingAuthResult?.addOnSuccessListener { res ->
+                if (res.user != null) onAuthSuccess()
+            }
+        }
         if (revokedMessage == null && credentialManager != null) {
-            attemptAutoSignIn(
+            autoSignInJob = attemptAutoSignIn(
                 context = context,
                 credentialManager = credentialManager,
                 onAuthSuccess = onAuthSuccess,
@@ -359,11 +473,13 @@ fun AuthScreen(
                     Button(
                         enabled = !isLoading,
                         onClick = {
+                            autoSignInJob?.cancel()
+                            autoSignInJob = null
                             onDismissRevokedMessage()
                             errorMessage = null
                             val cm = credentialManager
                             if (cm == null) {
-                                errorMessage = "Tsy misy Google Credential Manager amin'ity finday ity."
+                                errorMessage = "Tsy misy Google Credential Manager. Ampiasao 'Miditra amin'ny Chrome'."
                                 return@Button
                             }
                             isLoading = true
@@ -410,8 +526,40 @@ fun AuthScreen(
 
                     androidx.compose.material3.OutlinedButton(
                         enabled = !isLoading,
-                        onClick = onContinueOffline,
+                        onClick = {
+                            autoSignInJob?.cancel()
+                            autoSignInJob = null
+                            onDismissRevokedMessage()
+                            errorMessage = null
+                            isLoading = true
+                            onGoogleBrowserSignInClicked(
+                                context = context,
+                                onAuthSuccess = {
+                                    isLoading = false
+                                    onAuthSuccess()
+                                },
+                                onAuthError = { msg ->
+                                    isLoading = false
+                                    errorMessage = msg
+                                },
+                                scope = scope,
+                            )
+                        },
                         shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("google_browser_sign_in_button"),
+                    ) {
+                        Text(
+                            text = "Miditra Gmail amin'ny Chrome",
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                    }
+
+                    androidx.compose.material3.TextButton(
+                        enabled = !isLoading,
+                        onClick = onContinueOffline,
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(48.dp)
