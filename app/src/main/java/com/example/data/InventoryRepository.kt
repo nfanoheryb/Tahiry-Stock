@@ -281,6 +281,7 @@ class InventoryRepository(
                 }
                 movementDao.deleteMovementById(movementId)
             }
+            addPendingDelete(KEY_PENDING_DELETED_MOVEMENTS, movementId)
             Result.success(updatedPart)
         } catch (e: CancellationException) {
             throw e
@@ -293,6 +294,7 @@ class InventoryRepository(
         return try {
             require(partId.isNotBlank()) { "Tsy misy ID ny kojakoja." }
             partDao.deletePartById(partId)
+            addPendingDelete(KEY_PENDING_DELETED_PARTS, partId)
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -339,6 +341,7 @@ class InventoryRepository(
     suspend fun deleteExpense(expenseId: String): Result<Unit> {
         return try {
             expenseDao.deleteExpenseById(expenseId)
+            addPendingDelete(KEY_PENDING_DELETED_EXPENSES, expenseId)
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -349,10 +352,14 @@ class InventoryRepository(
 
     suspend fun mergeCloudSnapshot(snapshot: CloudSnapshotData): Result<Unit> {
         return try {
+            val deletedParts = getPendingDeletedParts()
+            val deletedMovs = getPendingDeletedMovements()
+            val deletedExps = getPendingDeletedExpenses()
             db.withTransaction {
                 val localPartsById = partDao.getAllPartsOnce().associateBy { it.id }
                 val partsToUpsert = mutableListOf<SparePartEntity>()
                 for (cloudPart in snapshot.parts) {
+                    if (cloudPart.id in deletedParts) continue
                     val local = localPartsById[cloudPart.id]
                     if (local == null || cloudPart.updatedAt > local.updatedAt) {
                         partsToUpsert.add(
@@ -378,34 +385,38 @@ class InventoryRepository(
 
                 if (snapshot.movements.isNotEmpty()) {
                     val localMovIds = movementDao.getAllMovementsOnce().map { it.id }.toSet()
-                    val newMovs = snapshot.movements.filter { it.id !in localMovIds }.map { m ->
-                        StockMovementEntity(
-                            id = m.id,
-                            partId = m.partId,
-                            partName = m.partName,
-                            type = m.type,
-                            quantityDelta = m.quantityDelta,
-                            unitPrice = m.unitPrice,
-                            totalAmount = m.totalAmount,
-                            note = m.note,
-                            createdAt = m.createdAt,
-                        )
-                    }
+                    val newMovs = snapshot.movements
+                        .filter { it.id !in localMovIds && it.id !in deletedMovs }
+                        .map { m ->
+                            StockMovementEntity(
+                                id = m.id,
+                                partId = m.partId,
+                                partName = m.partName,
+                                type = m.type,
+                                quantityDelta = m.quantityDelta,
+                                unitPrice = m.unitPrice,
+                                totalAmount = m.totalAmount,
+                                note = m.note,
+                                createdAt = m.createdAt,
+                            )
+                        }
                     if (newMovs.isNotEmpty()) movementDao.insertAllMovements(newMovs)
                 }
 
                 if (snapshot.expenses.isNotEmpty()) {
-                    val expEntities = snapshot.expenses.map { e ->
-                        ExpenseEntity(
-                            id = e.id,
-                            title = e.title,
-                            category = e.category,
-                            amount = e.amount,
-                            note = e.note,
-                            createdAt = e.createdAt,
-                        )
-                    }
-                    expenseDao.insertAllExpenses(expEntities)
+                    val expEntities = snapshot.expenses
+                        .filter { it.id !in deletedExps }
+                        .map { e ->
+                            ExpenseEntity(
+                                id = e.id,
+                                title = e.title,
+                                category = e.category,
+                                amount = e.amount,
+                                note = e.note,
+                                createdAt = e.createdAt,
+                            )
+                        }
+                    if (expEntities.isNotEmpty()) expenseDao.insertAllExpenses(expEntities)
                 }
             }
             Result.success(Unit)
@@ -484,13 +495,46 @@ class InventoryRepository(
                 movementDao.clearAllMovements()
                 expenseDao.clearAllExpenses()
             }
-            prefs.edit().putBoolean(KEY_CATALOG_SEEDED, false).apply()
+            prefs.edit()
+                .putBoolean(KEY_CATALOG_SEEDED, false)
+                .remove(KEY_PENDING_DELETED_MOVEMENTS)
+                .remove(KEY_PENDING_DELETED_PARTS)
+                .remove(KEY_PENDING_DELETED_EXPENSES)
+                .apply()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             Result.failure(e)
         }
+    }
+
+    fun getPendingDeletedMovements(): Set<String> =
+        prefs.getStringSet(KEY_PENDING_DELETED_MOVEMENTS, emptySet())?.toSet() ?: emptySet()
+
+    fun getPendingDeletedParts(): Set<String> =
+        prefs.getStringSet(KEY_PENDING_DELETED_PARTS, emptySet())?.toSet() ?: emptySet()
+
+    fun getPendingDeletedExpenses(): Set<String> =
+        prefs.getStringSet(KEY_PENDING_DELETED_EXPENSES, emptySet())?.toSet() ?: emptySet()
+
+    fun markMovementDeletedInCloud(id: String) = removePendingDelete(KEY_PENDING_DELETED_MOVEMENTS, id)
+    fun markPartDeletedInCloud(id: String) = removePendingDelete(KEY_PENDING_DELETED_PARTS, id)
+    fun markExpenseDeletedInCloud(id: String) = removePendingDelete(KEY_PENDING_DELETED_EXPENSES, id)
+
+    private fun addPendingDelete(key: String, id: String) {
+        if (id.isBlank()) return
+        val updated = (prefs.getStringSet(key, emptySet()) ?: emptySet()).toMutableSet()
+        updated.add(id)
+        prefs.edit().putStringSet(key, updated).apply()
+    }
+
+    private fun removePendingDelete(key: String, id: String) {
+        val current = prefs.getStringSet(key, null) ?: return
+        if (id !in current) return
+        val updated = current.toMutableSet()
+        updated.remove(id)
+        prefs.edit().putStringSet(key, updated).apply()
     }
 
     suspend fun importCsvRows(csvText: String): Result<Int> {
@@ -573,5 +617,8 @@ class InventoryRepository(
     companion object {
         const val TWENTY_FOUR_HOURS_MILLIS = 24L * 60L * 60L * 1000L
         private const val KEY_CATALOG_SEEDED = "catalog_seeded_v1"
+        private const val KEY_PENDING_DELETED_MOVEMENTS = "pending_deleted_movements_v1"
+        private const val KEY_PENDING_DELETED_PARTS = "pending_deleted_parts_v1"
+        private const val KEY_PENDING_DELETED_EXPENSES = "pending_deleted_expenses_v1"
     }
 }

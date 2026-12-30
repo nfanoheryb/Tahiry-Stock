@@ -316,10 +316,18 @@ class InventoryViewModel(
         viewModelScope.launch {
             _isBusy.value = true
             try {
-                // 1. Seed offline Room database only if both local and cloud are empty
-                val localParts = repository.getAllPartsOnce()
                 val sync = cloudSyncManager
                 val uid = currentUserId
+                val lastUid = settingsManager.getLastSignedInUid()
+                val switchedAccount = !uid.isNullOrBlank() && lastUid.isNotBlank() && lastUid != uid
+                if (switchedAccount) {
+                    repository.clearAllLocalData()
+                    settingsManager.updateLastSync(0L)
+                }
+                if (!uid.isNullOrBlank()) {
+                    settingsManager.setLastSignedInUid(uid)
+                }
+                val localParts = repository.getAllPartsOnce()
                 if (sync != null && !uid.isNullOrBlank() && sync.isOnline()) {
                     sync.registerDeviceAndEnforceLimit(uid)
                         .onSuccess { evicted ->
@@ -328,18 +336,19 @@ class InventoryViewModel(
                                 _snackbarMessages.tryEmit("Nakatona ny finday taloha ($evicted) satria tafiditra mihoatra ny 3.")
                             }
                         }
+                    flushPendingCloudDeletes(sync)
                     val cloudPull = sync.pullAllFromCloud()
                     val cloudData = cloudPull.getOrNull()
                     if (cloudData != null && (cloudData.parts.isNotEmpty() || cloudData.movements.isNotEmpty() || cloudData.expenses.isNotEmpty())) {
                         repository.mergeCloudSnapshot(cloudData)
-                    } else if (localParts.isEmpty()) {
+                    } else if (!switchedAccount && localParts.isEmpty()) {
                         repository.ensureInitialCatalogSeeded()
                             .onSuccess { count ->
                                 if (count > 0) _snackbarMessages.tryEmit("Nampidirina ho azy ny kojakoja $count.")
                             }
                     }
                     pushToCloudQuietly()
-                } else if (localParts.isEmpty()) {
+                } else if (!switchedAccount && localParts.isEmpty()) {
                     repository.ensureInitialCatalogSeeded()
                         .onSuccess { count ->
                             if (count > 0) _snackbarMessages.tryEmit("Nampidirina ho azy (Offline) ny kojakoja $count.")
@@ -402,6 +411,21 @@ class InventoryViewModel(
         }
     }
 
+    private suspend fun flushPendingCloudDeletes(sync: CloudSyncManager) {
+        for (movId in repository.getPendingDeletedMovements()) {
+            sync.deleteMovementInCloud(movId, null)
+                .onSuccess { repository.markMovementDeletedInCloud(movId) }
+        }
+        for (partId in repository.getPendingDeletedParts()) {
+            sync.deletePartInCloud(partId)
+                .onSuccess { repository.markPartDeletedInCloud(partId) }
+        }
+        for (expId in repository.getPendingDeletedExpenses()) {
+            sync.deleteExpenseInCloud(expId)
+                .onSuccess { repository.markExpenseDeletedInCloud(expId) }
+        }
+    }
+
     fun syncNow() {
         val sync = cloudSyncManager
         if (sync == null) {
@@ -414,6 +438,7 @@ class InventoryViewModel(
         }
         viewModelScope.launch {
             _isSyncing.value = true
+            flushPendingCloudDeletes(sync)
             val pull = sync.pullAllFromCloud()
             pull.getOrNull()?.let { repository.mergeCloudSnapshot(it) }
             val parts = repository.getAllPartsOnce()
@@ -533,6 +558,7 @@ class InventoryViewModel(
                     val sync = cloudSyncManager
                     if (sync != null && sync.isOnline()) {
                         sync.deleteMovementInCloud(movement.id, restoredPart)
+                            .onSuccess { repository.markMovementDeletedInCloud(movement.id) }
                     }
                 }
                 .onFailure { err ->
@@ -593,6 +619,7 @@ class InventoryViewModel(
                     val sync = cloudSyncManager
                     if (sync != null && sync.isOnline()) {
                         sync.deletePartInCloud(part.id)
+                            .onSuccess { repository.markPartDeletedInCloud(part.id) }
                     }
                     _snackbarMessages.tryEmit("Voafafa ny ${part.name}.")
                     onComplete()
@@ -636,6 +663,7 @@ class InventoryViewModel(
                     val sync = cloudSyncManager
                     if (sync != null && sync.isOnline()) {
                         sync.deleteExpenseInCloud(expense.id)
+                            .onSuccess { repository.markExpenseDeletedInCloud(expense.id) }
                     }
                     _snackbarMessages.tryEmit("Voafafa ny fandaniana: ${expense.title}.")
                     onComplete()
@@ -657,6 +685,7 @@ class InventoryViewModel(
                     sync.registerDeviceAndEnforceLimit(uid)
                         .onSuccess { _sessionRegistered.value = true }
                 }
+                flushPendingCloudDeletes(sync)
                 sync.pullAllFromCloud().getOrNull()?.let { repository.mergeCloudSnapshot(it) }
                 val parts = repository.getAllPartsOnce()
                 val movements = repository.getAllMovementsOnce()

@@ -25,3 +25,4 @@ dependencyResolutionManagement {
 rootProject.name = "Tahiry Stock"
 
 include(":app")
+include(":keygen")

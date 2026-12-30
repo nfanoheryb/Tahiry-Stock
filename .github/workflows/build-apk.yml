@@ -1,8 +1,9 @@
-name: Build Tahiry Stock APK
+name: Build APKs
 on:
   push:
-    branches: [ main ]
+    branches: [ main, master ]
   workflow_dispatch:
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -10,37 +11,30 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
         with:
-          distribution: temurin
+          distribution: 'temurin'
           java-version: '21'
-      - name: Accept SDK licenses & install API 36
-        run: |
-          SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
-          echo "ANDROID_HOME=$SDK_DIR" >> "$GITHUB_ENV"
-          echo "ANDROID_SDK_ROOT=$SDK_DIR" >> "$GITHUB_ENV"
-          SDKMANAGER=$(find "$SDK_DIR/cmdline-tools" -name sdkmanager 2>/dev/null | head -n 1 || true)
-          if [ -n "$SDKMANAGER" ]; then
-            yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
-            "$SDKMANAGER" --install "platforms;android-36" "platforms;android-36.1" "build-tools;36.0.0" || "$SDKMANAGER" --install "platforms;android-36" "build-tools;36.0.0" || true
-          fi
-      - name: Prepare debug.keystore
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Restore debug.keystore
         env:
           KEYSTORE_B64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
         run: |
-          rm -f debug.keystore
           if [ -n "$KEYSTORE_B64" ]; then
-            python3 -c 'import os,re,base64,sys; raw=os.environ["KEYSTORE_B64"]; clean=re.sub(r"[^A-Za-z0-9+/=]","",raw); print("RAW_LEN=",len(raw),"CLEAN_LEN=",len(clean),"EXPECTED=3536"); print("STARTS_OK=",clean.startswith("MIIKVg"),"ENDS_OK=",clean.endswith("InEA==")); (len(clean)==3536) or sys.exit("Diso halava ny Secret: tokony 3536 litera, MIIKVg ... InEA=="); open("debug.keystore","wb").write(base64.b64decode(clean,validate=True))'
-          elif [ -f debug.keystore.base64 ]; then
-            tr -cd 'A-Za-z0-9+/=' < debug.keystore.base64 | base64 -d > debug.keystore
+            python3 -c 'import os,re,base64,sys; clean=re.sub(r"[^A-Za-z0-9+/=]","",os.environ["KEYSTORE_B64"]); (len(clean)==3536) or sys.exit(f"Diso halava: {len(clean)}"); open("debug.keystore","wb").write(base64.b64decode(clean,validate=True))'
           else
             echo "::error::Tsy hita ny DEBUG_KEYSTORE_BASE64 Secret!"
             exit 1
           fi
-          keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey | grep "SHA1:"
-      - name: Build Debug APK
+      - name: Build Tahiry Stock & Tahiry Keygen APKs
         run: |
-          chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon --stacktrace
-      - uses: actions/upload-artifact@v4
+          chmod +x gradlew || true
+          ./gradlew :app:assembleDebug :keygen:assembleDebug --no-daemon
+      - name: Upload Tahiry Stock APK
+        uses: actions/upload-artifact@v4
         with:
           name: Tahiry-Stock-APK
           path: app/build/outputs/apk/debug/app-debug.apk
+      - name: Upload Tahiry Keygen APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Tahiry-Keygen-APK
+          path: keygen/build/outputs/apk/debug/keygen-debug.apk

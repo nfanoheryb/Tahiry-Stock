@@ -145,6 +145,13 @@ class ShopSettingsManager(context: Context) {
         _settings.value = _settings.value.copy(apkDownloadUrl = cleanUrl)
     }
 
+    fun getLastSignedInUid(): String =
+        prefs.getString(KEY_LAST_SIGNIN_UID, "") ?: ""
+
+    fun setLastSignedInUid(uid: String) {
+        prefs.edit().putString(KEY_LAST_SIGNIN_UID, uid).apply()
+    }
+
     companion object {
         const val DEFAULT_APK_DOWNLOAD_URL = "https://github.com/nfanoheryb/Tahiry-Stock/actions"
         private const val PREFS_NAME = "tahiry_stock_settings_v1"
@@ -160,5 +167,6 @@ class ShopSettingsManager(context: Context) {
         private const val KEY_LICENSE_EXPIRY = "license_expiry"
         private const val KEY_LAST_SYNC = "last_sync"
         private const val KEY_APK_URL = "apk_download_url"
+        private const val KEY_LAST_SIGNIN_UID = "last_signin_uid"
     }
 }

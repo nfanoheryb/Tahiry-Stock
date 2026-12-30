@@ -10,22 +10,7 @@ data class ValidatedLicense(
 )
 
 object LicenseManager {
-    const val OWNER_EMAIL = "nfanohery@gmail.com"
     private const val SIGNATURE_NAMESPACE = "TAHIRY-STOCK-LICENSE-SIGN-V1"
-
-    fun isOwnerEmail(email: String): Boolean =
-        email.trim().equals(OWNER_EMAIL, ignoreCase = true)
-
-    /**
-     * Generates a signed activation code for a plan and optional target shop/device code.
-     * Passing blank target creates a universal code ("ALL").
-     */
-    fun generateCode(plan: LicensePlan, targetCode: String = ""): String {
-        require(plan != LicensePlan.TRIAL) { "Tsy afaka mamorona kaody TRIAL." }
-        val normalizedTarget = normalizeTarget(targetCode)
-        val sig = computeSignature(plan.code, normalizedTarget)
-        return "TS-${plan.code}-$normalizedTarget-$sig"
-    }
 
     /**
      * Validates a license code against the device/shop code (or universal "ALL" codes).

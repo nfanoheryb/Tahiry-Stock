@@ -444,24 +444,26 @@ class CloudSyncManager(
     suspend fun deleteMovementInCloud(movementId: String, restoredPart: SparePart?): Result<Unit> {
         val uid = try { requireUserId() } catch (e: Exception) { return Result.failure(e) }
         val userDoc = db.collection("users").document(uid)
+        val movDoc = userDoc.collection("movements").document(sanitizeDocId(movementId))
         return try {
-            val batch = db.batch()
-            batch.delete(userDoc.collection("movements").document(sanitizeDocId(movementId)))
+            // Delete movement independently so a missing/unsynced part doc never rolls back deletion.
+            movDoc.delete().await()
             if (restoredPart != null) {
-                batch.update(
-                    userDoc.collection("parts").document(sanitizeDocId(restoredPart.id)),
-                    mapOf(
-                        "quantity" to restoredPart.quantity.coerceIn(-100000L, 10000000L),
-                        "updatedAt" to FieldValue.serverTimestamp(),
-                    )
-                )
+                runCatching {
+                    userDoc.collection("parts").document(sanitizeDocId(restoredPart.id))
+                        .update(
+                            mapOf(
+                                "quantity" to restoredPart.quantity.coerceIn(-100000L, 10000000L),
+                                "updatedAt" to FieldValue.serverTimestamp(),
+                            )
+                        ).await()
+                }
             }
-            batch.commit().await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.DELETE, "${userDoc.path}/movements/$movementId")
+            handleFirestoreError(e, OperationType.DELETE, movDoc.path)
             Result.failure(e)
         }
     }
