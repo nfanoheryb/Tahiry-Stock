@@ -1,40 +1,57 @@
-name: Build APKs
+name: Build Direct APK
+
 on:
   push:
     branches: [ main, master ]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
         with:
-          distribution: 'temurin'
-          java-version: '21'
-      - uses: gradle/actions/setup-gradle@v4
-      - name: Restore debug.keystore
+          distribution: temurin
+          java-version: 21
+
+      - name: Decode debug keystore
         env:
           KEYSTORE_B64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
         run: |
           if [ -n "$KEYSTORE_B64" ]; then
-            python3 -c 'import os,re,base64,sys; clean=re.sub(r"[^A-Za-z0-9+/=]","",os.environ["KEYSTORE_B64"]); (len(clean)==3536) or sys.exit(f"Diso halava: {len(clean)}"); open("debug.keystore","wb").write(base64.b64decode(clean,validate=True))'
+            printf '%s' "$KEYSTORE_B64" | tr -cd 'A-Za-z0-9+/=' | base64 -d > debug.keystore
+          elif [ -f debug.keystore.base64 ]; then
+            tr -cd 'A-Za-z0-9+/=' < debug.keystore.base64 | base64 -d > debug.keystore
           else
             echo "::error::Tsy hita ny DEBUG_KEYSTORE_BASE64 Secret!"
             exit 1
           fi
-      - name: Build Tahiry Stock & Tahiry Keygen APKs
+          keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey | grep "SHA1:"
+
+      - name: Build Tahiry Stock & Keygen APKs
         run: |
-          chmod +x gradlew || true
+          chmod +x gradlew
           ./gradlew :app:assembleDebug :keygen:assembleDebug --no-daemon
-      - name: Upload Tahiry Stock APK
+          cp app/build/outputs/apk/debug/app-debug.apk Tahiry-Stock.apk
+          cp keygen/build/outputs/apk/debug/keygen-debug.apk Tahiry-Keygen.apk
+
+      - name: Publish Direct Tahiry-Stock.apk
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: Tahiry Stock Direct APK
+          files: Tahiry-Stock.apk
+          make_latest: true
+
+      - name: Upload Owner-Only Keygen Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Tahiry-Stock-APK
-          path: app/build/outputs/apk/debug/app-debug.apk
-      - name: Upload Tahiry Keygen APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: Tahiry-Keygen-APK
-          path: keygen/build/outputs/apk/debug/keygen-debug.apk
+          name: Tahiry-Keygen-Owner-Only
+          path: Tahiry-Keygen.apk
