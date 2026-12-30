@@ -78,8 +78,8 @@
     <!-- Expenses (Fandaniana) -->
     <string name="expenses_title">Fandaniana</string>
     <string name="expenses_hero_label">TOTALIN\'NY FANDANIANA</string>
-    <string name="expenses_sales_label">Vola niditra (Varotra)</string>
-    <string name="expenses_balance_label">Vola sisa (Varotra - Fandaniana)</string>
+    <string name="expenses_sales_label">Tombony (Varotra)</string>
+    <string name="expenses_balance_label">Tombony madio (- Fandaniana)</string>
     <string name="expenses_add">Manampy</string>
     <string name="expenses_empty_title">Tsy mbola misy fandaniana</string>
     <string name="expenses_empty_subtitle">Tsindrio ny + Manampy hanoratana hofan-trano, jiro, karama na fandaniana hafa.</string>

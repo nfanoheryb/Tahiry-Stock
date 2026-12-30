@@ -468,6 +468,7 @@ private fun AuthenticatedTahiryShell(
                             onSelectCategory = viewModel::selectExpenseCategory,
                             onSaveExpense = viewModel::saveExpense,
                             onDeleteExpense = { expense -> viewModel.deleteExpense(expense) },
+                            stats = overviewStats,
                         )
                     }
                     composable(ROUTE_LEDGER) {

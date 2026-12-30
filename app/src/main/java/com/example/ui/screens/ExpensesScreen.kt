@@ -72,6 +72,7 @@ import com.example.ui.theme.LocalWorkshopColors
 import com.example.ui.theme.MonoLargeStyle
 import com.example.ui.theme.MonoMediumStyle
 import com.example.ui.theme.MonoSmallStyle
+import com.example.viewmodel.InventoryOverviewStats
 
 @Composable
 fun ExpensesScreen(
@@ -90,6 +91,7 @@ fun ExpensesScreen(
         onComplete: () -> Unit,
     ) -> Unit,
     onDeleteExpense: (Expense) -> Unit,
+    stats: InventoryOverviewStats? = null,
     modifier: Modifier = Modifier,
 ) {
     val workshop = LocalWorkshopColors.current
@@ -99,12 +101,14 @@ fun ExpensesScreen(
 
     val allExpenses = (expensesState as? UiState.Success)?.data ?: emptyList()
     val totalExpenses = remember(allExpenses) { allExpenses.sumOf { it.amount } }
-    val totalSales = remember(movementsState) {
+    val totalSales = stats?.totalSalesRevenue ?: remember(movementsState) {
         ((movementsState as? UiState.Success)?.data ?: emptyList())
             .filter { it.movementType == MovementType.SALE }
             .sumOf { it.totalAmount }
     }
-    val balance = totalSales - totalExpenses
+    val salesCapital = stats?.salesCapitalReturned ?: 0L
+    val grossProfit = stats?.realizedSalesProfit ?: (totalSales - salesCapital)
+    val netProfit = grossProfit - totalExpenses
 
     Box(
         modifier = modifier.fillMaxSize(),
@@ -171,7 +175,7 @@ fun ExpensesScreen(
                                                 color = Color.White.copy(alpha = 0.8f),
                                             )
                                             Text(
-                                                text = formatAriary(totalSales),
+                                                text = formatAriary(grossProfit),
                                                 style = MonoMediumStyle,
                                                 color = Color.White,
                                             )
@@ -189,11 +193,33 @@ fun ExpensesScreen(
                                                 color = Color.White.copy(alpha = 0.8f),
                                             )
                                             Text(
-                                                text = formatAriary(balance),
+                                                text = formatAriary(netProfit),
                                                 style = MonoMediumStyle,
-                                                color = Color.White,
+                                                color = if (netProfit >= 0L) Color.White else Color(0xFFFFCDD2),
                                             )
                                         }
+                                    }
+                                }
+
+                                Surface(
+                                    color = Color.White.copy(alpha = 0.10f),
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                                    ) {
+                                        Text(
+                                            text = "Capitale voatahiry (tsy miala fandaniana): ${formatAriary(salesCapital)}",
+                                            style = MonoSmallStyle,
+                                            color = Color.White,
+                                        )
+                                        Text(
+                                            text = "Totalin'ny varotra (Capitale + Tombony): ${formatAriary(totalSales)}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = Color.White.copy(alpha = 0.78f),
+                                        )
                                     }
                                 }
                             }

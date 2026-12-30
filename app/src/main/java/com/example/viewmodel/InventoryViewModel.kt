@@ -62,6 +62,8 @@ data class InventoryOverviewStats(
     val projectedProfit: Long,
     val profitMarginPercent: Double,
     val totalSalesRevenue: Long,
+    val salesCapitalReturned: Long,
+    val realizedSalesProfit: Long,
     val soldGrowthPercent: Double,
     val negativeCount: Int,
     val outOfStockCount: Int,
@@ -274,7 +276,15 @@ class InventoryViewModel(
         val totalRetail = parts.sumOf { it.totalRetailValue }
         val projectedProfit = totalRetail - totalCost
         val marginPct = if (totalCost > 0L) (projectedProfit.toDouble() / totalCost.toDouble()) * 100.0 else 0.0
-        val totalSales = movements.filter { it.movementType == MovementType.SALE }.sumOf { it.totalAmount }
+        val saleMovements = movements.filter { it.movementType == MovementType.SALE }
+        val totalSales = saleMovements.sumOf { it.totalAmount }
+        val partsById = parts.associateBy { it.id }
+        val salesCapital = saleMovements.sumOf { m ->
+            val qty = kotlin.math.abs(m.quantityDelta)
+            val buyPrice = partsById[m.partId]?.purchasePrice ?: 0L
+            qty * buyPrice
+        }
+        val realizedProfit = totalSales - salesCapital
         val soldGrowthPct = if (totalCost > 0L) (totalSales.toDouble() / totalCost.toDouble()) * 100.0 else 0.0
 
         val totalUnits = parts.sumOf { maxOf(0L, it.quantity) }
@@ -301,6 +311,8 @@ class InventoryViewModel(
             projectedProfit = projectedProfit,
             profitMarginPercent = marginPct,
             totalSalesRevenue = totalSales,
+            salesCapitalReturned = salesCapital,
+            realizedSalesProfit = realizedProfit,
             soldGrowthPercent = soldGrowthPct,
             negativeCount = negative,
             outOfStockCount = out,

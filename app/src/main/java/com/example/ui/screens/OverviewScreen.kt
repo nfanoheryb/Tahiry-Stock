@@ -242,11 +242,20 @@ fun OverviewScreen(
                                             color = MaterialTheme.colorScheme.onSurface,
                                             fontWeight = FontWeight.Bold,
                                         )
-                                        val netBalance = stats.totalSalesRevenue - totalExpenses
+                                        val netProfit = stats.realizedSalesProfit - totalExpenses
                                         Text(
-                                            text = "Vola sisa: ${formatAriary(netBalance)}",
+                                            text = "Tombony madio (- Fandaniana): ${formatAriary(netProfit)}",
                                             style = MonoSmallStyle,
-                                            color = if (netBalance >= 0L) workshop.healthy else workshop.danger,
+                                            color = if (netProfit >= 0L) workshop.healthy else workshop.danger,
+                                        )
+                                        Text(
+                                            text = if (stats.salesCapitalReturned > 0L) {
+                                                "Capitale voatahiry: ${formatAriary(stats.salesCapitalReturned)} (tsy nanalana)"
+                                            } else {
+                                                "Tsy misorina amin'ny capitale"
+                                            },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
                                     }
                                     Icon(
