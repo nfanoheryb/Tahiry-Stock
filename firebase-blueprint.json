@@ -1,0 +1,93 @@
+{
+  "entities": {
+    "ShopProfile": {
+      "title": "ShopProfile",
+      "description": "User shop configuration, contact details, license status, and initial catalog seed status.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "displayName": { "type": "string" },
+        "shopName": { "type": "string" },
+        "phone": { "type": "string" },
+        "address": { "type": "string" },
+        "catalogSeeded": { "type": "boolean" },
+        "licenseCode": { "type": "string" },
+        "licensePlan": { "type": "string", "enum": ["TRIAL", "DAYS_30", "DAYS_90", "YEAR_1", "LIFETIME"] },
+        "licenseExpiryMillis": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "displayName", "shopName", "catalogSeeded", "createdAt", "updatedAt"]
+    },
+    "DeviceSession": {
+      "title": "DeviceSession",
+      "description": "Registered device session enforcing a 3-device FIFO limit per account.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "deviceName": { "type": "string" },
+        "active": { "type": "boolean" },
+        "loginAt": { "type": "string", "format": "date-time" },
+        "lastSeenAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "deviceName", "active", "loginAt", "lastSeenAt"]
+    },
+    "SparePart": {
+      "title": "SparePart",
+      "description": "Bicycle or motorcycle spare part inventory item.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "refCode": { "type": "string" },
+        "name": { "type": "string" },
+        "category": { "type": "string" },
+        "quantity": { "type": "integer" },
+        "purchasePrice": { "type": "integer" },
+        "sellingPrice": { "type": "integer" },
+        "lowStockThreshold": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "refCode", "name", "category", "quantity", "purchasePrice", "sellingPrice", "lowStockThreshold", "createdAt", "updatedAt"]
+    },
+    "StockMovement": {
+      "title": "StockMovement",
+      "description": "Ledger record for sales, restocks, and adjustments (deletable within 24h in client).",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "partId": { "type": "string" },
+        "partName": { "type": "string" },
+        "type": { "type": "string", "enum": ["SALE", "RESTOCK", "ADJUSTMENT"] },
+        "quantityDelta": { "type": "integer" },
+        "unitPrice": { "type": "integer" },
+        "totalAmount": { "type": "integer" },
+        "note": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "partId", "partName", "type", "quantityDelta", "unitPrice", "totalAmount", "note", "createdAt"]
+    },
+    "Expense": {
+      "title": "Expense",
+      "description": "Shop operating expense synced per user account.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "category": { "type": "string" },
+        "amount": { "type": "integer" },
+        "note": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "category", "amount", "note", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": { "schema": { "$ref": "#/entities/ShopProfile" } },
+    "/users/{userId}/devices/{deviceId}": { "schema": { "$ref": "#/entities/DeviceSession" } },
+    "/users/{userId}/parts/{partId}": { "schema": { "$ref": "#/entities/SparePart" } },
+    "/users/{userId}/movements/{movementId}": { "schema": { "$ref": "#/entities/StockMovement" } },
+    "/users/{userId}/expenses/{expenseId}": { "schema": { "$ref": "#/entities/Expense" } }
+  }
+}

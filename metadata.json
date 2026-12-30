@@ -1,0 +1,6 @@
+{
+  "name": "Tahiry Stock",
+  "description": "Bicycle and motorcycle spare parts inventory, stock valuation, and sales tracker.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,357 @@
+package com.example.data
+
+import com.example.model.SparePart
+import com.example.model.classifyPartCategory
+
+data class ParsedCsvPart(
+    val refCode: String,
+    val name: String,
+    val quantity: Long,
+    val purchasePrice: Long,
+    val sellingPrice: Long,
+)
+
+object InitialCatalog {
+
+    fun parseCsv(csvText: String): List<ParsedCsvPart> {
+        val result = mutableListOf<ParsedCsvPart>()
+        val lines = csvText.lines()
+        for (rawLine in lines) {
+            val line = rawLine.trim()
+            if (line.isEmpty()) continue
+            val cols = splitCsvRow(line)
+            if (cols.size < 2) continue
+
+            val rawRef = cols.getOrElse(0) { "" }.trim()
+            val rawName = cols.getOrElse(1) { "" }.trim()
+            val rawQty = cols.getOrElse(2) { "" }.trim()
+            val rawBuy = cols.getOrElse(3) { "" }.trim()
+            val rawSell = cols.getOrElse(5) { "" }.trim()
+
+            // Skip sheet title and header rows
+            if (rawName.equals("ACHAT", ignoreCase = true) ||
+                rawName.equals("nom", ignoreCase = true) ||
+                rawName.isBlank()
+            ) {
+                continue
+            }
+
+            val refCode = rawRef.take(40)
+            val name = rawName.take(120)
+            val quantity = parseSafeLong(rawQty, defaultValue = 0L).coerceIn(-100000L, 10000000L)
+            val purchasePrice = parseSafeLong(rawBuy, defaultValue = 0L).coerceIn(0L, 1000000000L)
+            val sellingPrice = parseSafeLong(rawSell, defaultValue = 0L).coerceIn(0L, 1000000000L)
+
+            result.add(
+                ParsedCsvPart(
+                    refCode = refCode,
+                    name = name,
+                    quantity = quantity,
+                    purchasePrice = purchasePrice,
+                    sellingPrice = sellingPrice,
+                )
+            )
+        }
+        return result
+    }
+
+    fun exportCsv(parts: List<SparePart>): String {
+        val sb = StringBuilder()
+        sb.appendLine(",,ACHAT,,,")
+        sb.appendLine("n°,nom,isany,vidiny ividianana,PRIX TOTAL,vidiny ivarotana")
+        for (part in parts) {
+            val ref = escapeCsvField(part.refCode)
+            val name = escapeCsvField(part.name)
+            val qty = part.quantity
+            val buy = part.purchasePrice
+            val total = part.quantity * part.purchasePrice
+            val sell = part.sellingPrice
+            sb.appendLine("$ref,$name,$qty,$buy,$total,$sell")
+        }
+        return sb.toString()
+    }
+
+    private fun escapeCsvField(value: String): String {
+        return if (value.contains(',') || value.contains('"') || value.contains('\n')) {
+            "\"${value.replace("\"", "\"\"")}\""
+        } else {
+            value
+        }
+    }
+
+    private fun parseSafeLong(raw: String, defaultValue: Long): Long {
+        if (raw.isBlank()) return defaultValue
+        val cleaned = raw.replace(" ", "").replace(",", "")
+        return cleaned.toLongOrNull() ?: defaultValue
+    }
+
+    private fun splitCsvRow(line: String): List<String> {
+        val fields = mutableListOf<String>()
+        val current = StringBuilder()
+        var inQuotes = false
+        var i = 0
+        while (i < line.length) {
+            val ch = line[i]
+            when {
+                ch == '"' -> {
+                    if (inQuotes && i + 1 < line.length && line[i + 1] == '"') {
+                        current.append('"')
+                        i++
+                    } else {
+                        inQuotes = !inQuotes
+                    }
+                }
+                ch == ',' && !inQuotes -> {
+                    fields.add(current.toString())
+                    current.clear()
+                }
+                else -> current.append(ch)
+            }
+            i++
+        }
+        fields.add(current.toString())
+        return fields
+    }
+
+    fun defaultPartsFromSeed(): List<ParsedCsvPart> = parseCsv(RAW_CSV)
+
+    val RAW_CSV: String = """
+,,ACHAT,,,
+n°,nom,isany,vidiny ividianana,PRIX TOTAL,vidiny ivarotana
+,AX TSOTRA,24,1800,43200,1800
+,ax chantral rorma,13,6200,80600,6500
+,AX RORM IAN,0,1800,0,2000
+,AX RORM,34,3100,105400,3500
+,AXA TSISY COVT,26,1600,41600,1800
+,AXA TSOTRA MS C,26,2100,54600,2200
+,AX CHANT TSOTRA 3T,1,5600,5600,6000
+,AXA RORMA,16,3100,49600,3200
+,auto cola,6,2100,12600,2500
+,atax gosen,3,9500,28500,10000
+,ATAX VY MORA,3,5100,15300,5600
+,ATAX VY LAFO,2,6200,12400,6500
+,ATAX ALY,,7200,0,8000
+,ARACHE LIMBRA,5,5100,25500,5500
+,BARNADER YH,5,1300,6500,2000
+,BIL JDF,55,250,13750,400
+,BIL AV,13,1200,15600,1500
+,BIL AR,8,1700,13600,2000
+,BEKY MAITY,5,3200,16000,4000
+,BEKY FOTSY,5,4600,23000,4500
+,BARNADER AT7,4,950,3800,1200
+,CLE ALENNE,2,2600,5200,3000
+,CLAQE CHONG ALY K,5,1600,8000,2000
+,CLAQE CHONG VY B,0,3100,0,3500
+,CLAQ CHONG CHAR,1,10200,10200,11000
+,CLAQE CHONG VY 2,7,3200,22400,3500
+,claqe chong vy /2,1,3300,,3400
+,CHENG DM,3,6600,19800,7200
+,CHENG GOLD VTT,5,7900,39500,8500
+,CHENG VTT TEC,12,5100,61200,5500
+,COLLE GENER KELY,5,1600,8000,2000
+,CHENG VTT SIMANO,23,5100,117300,5500
+,colle 3+3,0,2600,,3000
+,COLLE GENR,3,4600,13800,5000
+,CHER KAMBLA BEKA,26,350,9100,500
+,CHER KAMBLA MOTO,54,360,19440,500
+,CONG AV,12,300,3600,400
+,CONG AR,43,300,12900,400
+,COVET AV,12,300,3600,500
+,COVET AR,13,300,3900,500
+,CLAVET,41,350,14350,500
+2,CHALBRE LS GOLDE,90,4900,441000,5200
+,chambrer vtt,125,4000,500000,4100
+,CHAMBER DM GOLDE,16,5600,89600,6000
+,chamrer luck vtt,13,8200,106600,8500
+,chambrer cabalo vtt,0,7900,0,8500
+,CHAMBRER PR20,1,4900,4900,5500
+,CHAMBRER PR20 MOR,3,4300,12900,5000
+,CHAMBRER PR 24,2,4200,8400,5500
+4,DEVLMP VTT COLER 3DANT,6,13200,79200,14000
+,DVMP 2 DANT CROMER,2,15200,30400,16000
+,DVMP 3 DANT CROMER,12,15200,182400,15500
+,DVLMP COL K,13,13200,,14000
+,DISOLISION,40,270,10800,280
+14,DERAERA FOY,0,5100,0,5500
+14,DERAER AV,-4,3800,-15200,4000
+14,DERAERE COPLE,3,11000,33000,12000
+14,DERAER 7 SPID,31,6200,192200,6500
+14,DERAER TROTRA LAV,18,4700,84600,5500
+,FORCHE CROM KELY,9,15100,135900,16000
+,FORCHE CROM BE,2,15200,30400,16000
+,FORCHE VTT,7,12200,85400,13000
+,FORCHE PR 20,,13000,0,13500
+8,LIMBRA 6 MORA,17,8400,142800,8800
+,LIMBRA 6 LAFO,15,14100,211500,15000
+,LIMBRA 7 LAF,,17200,0,18000
+,LIMBRA 6/ 32,4,17300,69200,18000
+,LIMBRA 5,2,9200,18400,10000
+,LIMBRA 20,2,5000,10000,5500
+,LIMBRA TSOTRA 22,1,5600,5600,6000
+,LIMBRA 7 MORA,3,9200,27600,9800
+,LIMBRA 18,6,4600,27600,5000
+,LANGETY,17,1100,18700,1500
+,LACHELY AMORT MR,1,8800,8800,9200
+,LACHELY AMORT LF,2,13200,26400,14500
+,LACHEL MOR,4,7600,30400,8500
+,LACHEL LAF,5,8600,43000,9500
+11,MOIER VY AR,15,5400,81000,5600
+11,MOYER ALY RORM AV,5,6100,30500,7000
+11,MOIER aly ROR AR,12,9200,110400,10000
+11,MOIER VY AV,15,4600,69000,5000
+,MASOARA ALY LAVA,15,4200,63000,4500
+,MASOARA ALY FOY,0,13200,0,14000
+,MENAKA ELITA,3,14200,42600,15000
+,MENAKA BOSS,2,11700,23400,12500
+,MASOARA VY BMX,4,2600,10400,3500
+,MASOARA ALY DM,,9200,0,10000
+,MASOARA DM VY,1,3100,3100,3400
+,MASOARA COPLE BMX,16,8200,131200,8500
+,MANETY CHIMANO,16,5200,83200,6000
+,MANETY DOMBLE,,5200,0,6000
+,MANETY KELY,-1,4000,-4000,4200
+,PNEUS DM LS GOLDE,5,16700,83500,17500
+,PNEU DM LUCK,1,31400,31400,32500
+,PNEUS DM 7STAR,2,27200,54400,28000
+10,PEDALE ALY LAFO,3,10500,31500,11500
+,PEDALE PLASTIQ,40,3700,148000,4000
+,PEDAL ALY MOR,2,6500,13000,7000
+,Pneus VTT LUCSTONE,2,24200,48400,25000
+,PNEUS VTT CABALO,12,17500,210000,18000
+,PNEU CAREOKA,2,20200,40400,21500
+,PNEU LS VVT,13,20200,262600,21000
+,PNEUS VTT B0SENTIRE,6,14200,85200,15000
+,pneu hindustabb,15,13200,,14000
+,PNEU DM CABALO,3,15100,45300,16000
+,PNEU DM DESTONG,5,30200,151000,30500
+,PNEU DM tire stonge,2,17200,34400,18000
+,PNEUS VTT VAO M,,13200,0,13500
+13,POTA GASY,50,420,21000,450
+,POTA MISY PA,64,540,34560,600
+,POTA KELY,60,340,20400,400
+,POTA DM,63,190,11970,300
+5,POMPY BE,2,17200,34400,19000
+5,POMPY KELY,13,4600,59800,5000
+17,R0RMA 6002,4,1700,6800,2000
+,RORMA 6000 6200 M,7,1600,11200,2000
+,RORMA 6200 6000 LF,20,2100,42000,2600
+,RORMA 6204,3,3500,10500,4000
+,RORMA 6205,16,3500,56000,4500
+,RORMA 6300,10,3000,30000,3500
+,RORMA 6003,2,3500,7000,4000
+,RORMA 6203,4,3500,14000,4000
+,R0RMA 6202,2,3500,7000,4000
+,ROLETY KELY,17,550,9350,800
+,ROLETY BE,7,1100,7700,1500
+,RAION DM E VTT LF,1838,110,202180,115
+,RAION DM E VTT,1387,80,110960,85
+,RAION PR20,102,130,13260,200
+,RAION PR24,80,120,9600,200
+,TIZY LACHELY,,2900,0,3500
+,TEFLA,8,1100,,2000
+6,TANAPIEN LF,12,5600,67200,6000
+6,TANAPIEN MORA,15,5100,76500,5500
+6,TANAPRIE VY DM,4,1600,6400,2000
+6,TANAPTRIEN BMX COMPL,0,8200,0,8500
+,TANDROKA ALY,1,6100,6100,6500
+,TANAPRIEN PLASTIQ,2,2400,4800,3000
+,TANAPREIN VY,,800,0,900
+1,TIP TOP 12,44,420,18480,600
+,TIP TOP 24,76,210,15960,400
+1,TIP TOP 48,25,65,1625,100
+3,APOLE STOP,13,1500,19500,2000
+3,ANTY BRY BWS,4,5200,20800,6000
+3,AMPOLE CODE FAR,15,2700,40500,3500
+3,AMPOL CLINOTA 4T,7,400,2800,500
+3,AMPOL CLINOTA 2T,23,800,18400,1000
+3,AMPOL CLINOTA LAID,20,1600,32000,2000
+3,ARE GENG,13,120,1560,200
+3,ATACHE VICHY,0,90,0,150
+,BIL 2T,123,750,92250,1100
+,BIL 4T,6,1700,10200,1500
+,B0GIE 2T,8,2000,16000,2600
+,BOGIE 4T,26,2300,59800,3000
+,B0ATY CLINOTA,7,2700,18900,3000
+12,CHENG 2 .3,1,5500,5500,6000
+12,CDI,10,5500,55000,7000
+12,CLE BO BOGIE,1,1300,1300,2000
+12,CHAMBRER MOTO,4,9500,38000,10500
+12,COROA BWS,4,9800,39200,11000
+12,CORIOA JOG,2,9200,18400,10000
+12,COROA 842,1,11200,11200,12000
+12,CEGMANT 2T,35,6000,210000,6500
+12,CEGMANT 4T,0,300,0,300
+12,CERCLIPCE,12,1100,13200,1500
+12,C0MODO,1,27000,27000,28000
+12,CLE LIMBRA,2,2600,5200,3500
+,DOI,5,3200,16000,4000
+,DOT3,2,5100,10200,5500
+,DOT4,0,5600,0,6500
+11,DEPOXI,3,1300,3900,1500
+7,ETOALLE,13,1200,15600,1500
+7,EPOXI,1,1600,1600,2500
+7,EQIPIMANT 4T,,29000,0,30000
+"1,521,771,078",FITRA,9,1000,9000,1300
+"1,521,771,078",FIZIMBLE,10,1100,11000,1500
+"1,521,771,078",FLEXIBLE,2,5200,10400,6000
+"1,521,771,078",FEREDO,1,10500,10500,11000
+,GIDON MAHITSY,1,5100,5100,5600
+,GIDON BILA K,5,4600,23000,5100
+,GIDON BILA BE,2,4600,9200,5200
+,Gidon aly lafo,0,15500,,16500
+,GALE BWS 100,23,3600,82800,4500
+,GALE BE,10,3600,36000,2500
+,GALE JOG 50,9,2500,22500,3000
+,GALE JOG 90,19,3500,66500,4000
+,GALE BWS 50,11,2600,28600,3000
+,GENGE AV,80,300,24000,400
+,GENGE AR,34,700,23800,800
+,GOZO POTO,49,700,34300,2000
+,GOZO VERIETER,2,1600,3200,2000
+,GOZO PNEU,9,1200,10800,3000
+,GOZO GIDON,3,1500,4500,4000
+,GARDEB MORA,0,3600,0,4000
+,GARDEB LAFO,10,4600,46000,5000
+14,JDF DM,9,3100,27900,3500
+14,JDF VTT,10,2600,26000,3000
+14,JDF MOTO,2,6500,13000,7500
+14,JEANT DM MORA,2,16200,32400,17000
+14,JEANT VTT,5,16200,81000,17000
+14,JEANT VTT MR,,14100,0,15000
+14,JAENT MANGA K,1,15200,15200,16000
+,KAMBA AR,90,320,28800,400
+1,KAMBA AV,110,220,24200,300
+,kadadiopra,5,800,4000,1000
+1,KAMBLA VITESY,50,400,20000,500
+,KAMBLA KILOMETRIQ JOG,1,5100,5100,6000
+,KAMBLA KILMETRIQ BWS,2,5100,10200,6000
+,KAMBLA FRIEN,26,5100,132600,6000
+1,KAMBLA EXLERATER,4,6300,25200,7000
+,KAMBLA FREIN JOG,2,6200,12400,7000
+,KAMBLA FREIN BWS,1,6000,6000,7000
+,KAMBLA MOTO,3,900,2700,1200
+10,POANIE MORA,9,2100,18900,2400
+10,POANIE LAFO,,,0,
+10,PINION BE,1,14500,14500,15000
+10,PINION KELY 428 520,7,3500,24500,4500
+10,PLAQETY,3,3500,10500,4500
+10,PISTON,3,16000,48000,17000
+10,PIPA,3,6000,18000,7000
+10,PARAOILE,43,1000,43000,1500
+9,RONDEL DE REPRIG MORA,10,1000,10000,2500
+,RONDEL D REPRIG LAFO,15,1300,19500,3000
+,RESERO POCHE,2,9000,18000,10000
+,RAYON MOTO,47,450,21150,500
+"1,493,112,976",S0PAPA AMBANY,2,6000,12000,6500
+"1,593,416,333",TETY BOGIE LAFO,1,1800,1800,2500
+"1,607,745,384",TETY BOGIE MORA,4,1300,5200,2000
+"1,622,074,435",TANAPREIN MOTO,1,10000,10000,11000
+4,VALF BEKA,17,1000,17000,1300
+4,VALF MORA,4,1400,5600,2000
+4,VALF LAFO,2,1700,3400,2500
+4,VALF MAHITSY,5,2100,10500,3500
+4,VISY KEYL,25,60,1500,200
+4,VISY BE,180,90,16200,170
+4,VALVA SOPAPA,23,1100,25300,1500
+""".trimIndent()
+}
