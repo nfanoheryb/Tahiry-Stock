@@ -644,7 +644,7 @@ fun SettingsScreen(
                             Text("QR Code hakana APK", style = MaterialTheme.typography.titleMedium)
                         }
                         Text(
-                            text = "Ataovy scan amin'ny finday hafa ity QR Code ity mba hakana ny APK Tahiry Stock.",
+                            text = "Ataovy scan amin'ny finday hafa ity QR Code ity mba hisintona mivantana ny Tahiry-Stock.apk (tsy misy ZIP).",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.fillMaxWidth(),

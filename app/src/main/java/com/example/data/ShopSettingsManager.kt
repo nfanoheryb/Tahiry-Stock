@@ -92,7 +92,9 @@ class ShopSettingsManager(context: Context) {
             licenseExpiryMillis = expiry,
             lastSyncAtMillis = prefs.getLong(KEY_LAST_SYNC, 0L),
             apkDownloadUrl = prefs.getString(KEY_APK_URL, DEFAULT_APK_DOWNLOAD_URL)
-                ?.trim()?.ifBlank { DEFAULT_APK_DOWNLOAD_URL } ?: DEFAULT_APK_DOWNLOAD_URL,
+                ?.trim()
+                ?.takeIf { it.isNotBlank() && it != LEGACY_ACTIONS_URL }
+                ?: DEFAULT_APK_DOWNLOAD_URL,
             shopType = ShopType.fromName(prefs.getString(KEY_SHOP_TYPE, ShopType.GENERAL.name) ?: ShopType.GENERAL.name),
         )
     }
@@ -161,7 +163,8 @@ class ShopSettingsManager(context: Context) {
     }
 
     companion object {
-        const val DEFAULT_APK_DOWNLOAD_URL = "https://github.com/nfanoheryb/Tahiry-Stock/actions"
+        const val DEFAULT_APK_DOWNLOAD_URL = "https://github.com/nfanoheryb/Tahiry-Stock/releases/latest/download/Tahiry-Stock.apk"
+        private const val LEGACY_ACTIONS_URL = "https://github.com/nfanoheryb/Tahiry-Stock/actions"
         private const val PREFS_NAME = "tahiry_stock_settings_v1"
         private const val KEY_SHOP_NAME = "shop_name"
         private const val KEY_PHONE = "phone"

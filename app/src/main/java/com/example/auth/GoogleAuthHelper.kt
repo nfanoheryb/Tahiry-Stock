@@ -71,6 +71,7 @@ import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.Companion.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.FirebaseAuthException
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.auth.OAuthProvider
@@ -80,6 +81,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.launch
@@ -258,8 +260,10 @@ fun onGoogleSignInClicked(
                 if (isCredentialCacheIssue) {
                     // Fallback 2: launch Firebase Chrome OAuth automatically (bypasses broken One Tap / 28433 cache)
                     try {
+                        delay(250L)
                         val provider = OAuthProvider.newBuilder("google.com")
                             .setScopes(listOf("email", "profile"))
+                            .addCustomParameter("prompt", "select_account")
                             .build()
                         val auth = Firebase.auth
                         val pending = auth.pendingAuthResult
@@ -279,12 +283,13 @@ fun onGoogleSignInClicked(
                     } catch (be: Exception) {
                         Log.w("Auth", "Auto Chrome OAuth fallback failed: ${be.message}", be)
                         onAuthCancelled()
-                        val hint = if (combined.contains("28433")) {
-                            "Olana Google One Tap (28433) eo amin'ny finday. Tsindrio 'Miditra Gmail amin'ny Chrome' etsy ambany."
+                        val codePart = (be as? FirebaseAuthException)?.errorCode?.let { "[$it] " }.orEmpty()
+                        val chromeDetail = if (be is FirebaseAuthException && be.errorCode == "ERROR_OPERATION_NOT_ALLOWED") {
+                            "Tsy mbola velona ao amin'ny Firebase Console ny Google Sign-In."
                         } else {
-                            fe.localizedMessage ?: e.localizedMessage ?: fe.javaClass.simpleName
+                            be.localizedMessage ?: be.javaClass.simpleName
                         }
-                        onAuthError(formatDiagnosticError(context, hint))
+                        onAuthError(formatDiagnosticError(context, "Chrome OAuth: $codePart$chromeDetail"))
                     }
                 } else {
                     val friendly = when {
@@ -312,6 +317,7 @@ fun onGoogleBrowserSignInClicked(
     }
     val provider = OAuthProvider.newBuilder("google.com")
         .setScopes(listOf("email", "profile"))
+        .addCustomParameter("prompt", "select_account")
         .build()
 
     scope.launch {
@@ -332,7 +338,13 @@ fun onGoogleBrowserSignInClicked(
             throw e
         } catch (e: Exception) {
             Log.e("Auth", "Browser Google Sign-In failed", e)
-            onAuthError("Chrome Gmail error: ${e.localizedMessage ?: e.javaClass.simpleName}")
+            val codePart = (e as? FirebaseAuthException)?.errorCode?.let { "[$it] " }.orEmpty()
+            val detail = if (e is FirebaseAuthException && e.errorCode == "ERROR_OPERATION_NOT_ALLOWED") {
+                "Tsy mbola velona ao amin'ny Firebase Console ny Google Sign-In."
+            } else {
+                e.localizedMessage ?: e.javaClass.simpleName
+            }
+            onAuthError(formatDiagnosticError(context, "Chrome Gmail: $codePart$detail"))
         }
     }
 }
@@ -383,9 +395,17 @@ fun AuthScreen(
     LaunchedEffect(Unit) {
         // Complete any pending Chrome OAuth sign-in result after process recreation
         runCatching {
-            Firebase.auth.pendingAuthResult?.addOnSuccessListener { res ->
-                if (res.user != null) onAuthSuccess()
-            }
+            Firebase.auth.pendingAuthResult
+                ?.addOnSuccessListener { res ->
+                    if (res.user != null) onAuthSuccess()
+                }
+                ?.addOnFailureListener { err ->
+                    val codePart = (err as? FirebaseAuthException)?.errorCode?.let { "[$it] " }.orEmpty()
+                    errorMessage = formatDiagnosticError(
+                        context,
+                        "Chrome Gmail: $codePart${err.localizedMessage ?: err.javaClass.simpleName}",
+                    )
+                }
         }
         if (revokedMessage == null && credentialManager != null) {
             autoSignInJob = attemptAutoSignIn(
